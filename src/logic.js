@@ -193,8 +193,6 @@ export const TEMPLATE = {
       ['Blijft effectief functioneren bij tijdsdruk, tegenslagen, agressie of teleurstellingen en samenwerking met multi-partners en andere betrokkenen.', B]]],
     ['Specifieke aandachtspunten scenario', 'Aandachtspunten', 1, [
       ['Specifieke aandachtspunten m.b.t. het scenario', [0, 1, 2, 3]]]],
-    ['Incident meester', 'Incident meester', 1, [
-      ['Het incident is meester', B, { kind: 'check' }]]],
     ['Waarneming meldkamer (controlelijst, geen punten)', 'Meldkamer', 0, [
       ['Uitgerukt naar:', [4], { kind: 'check' }],
       ['Informatie gevraagd over soort/aard incident en mogelijke (aantal) slachtoffer(s).', [4], { kind: 'check' }],
@@ -339,10 +337,12 @@ export function computeResults(cfg, marks, finals, now, rescues = []) {
     const redBonuses = redTimes.map((ms) => redBonus(ms, redRows));
     const red = redBonuses.reduce((a, b) => a + b, 0);
     const tb = techBonus(tech, techRows);
-    // Compensatie voor niet-beoordeelde compensatievragen (niet opgeruimd materiaal) telt pas mee als de beoordeling is afgerond.
-    const comp = status === 'done' ? compMissing * s.compPoints : 0;
+    // Compensatie voor niet-beoordeelde afbouw- en nazorgvragen (niet opgeruimd materiaal): alleen voor ploegen met incidentcode 0
+    // (incident meester) en pas zodra de beoordeling is afgerond. Bij code 1, 2 of 3 krijgt de ploeg voor die punten niets.
+    const code = t.code || 0;
+    const comp = status === 'done' && code === 0 ? compMissing * s.compPoints : 0;
     return {
-      id: t.id, status, crit: tech, techBonus: tb, comp, compN: compMissing, red, redBonuses, total: tech + tb + comp + red,
+      id: t.id, status, code, crit: tech, techBonus: tb, comp, compN: compMissing, red, redBonuses, total: tech + tb + comp + red,
       have: filled, need: required, speelMs: tm.speel, redMs: tm.red, redTimes, roleSum, roleHave, levels, incident,
       catAvg: Object.fromEntries(Object.entries(catAgg).map(([k, a]) => [k, a.s / a.n])),
       finishedRoles: [...(fin[t.id] || [])],

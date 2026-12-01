@@ -120,6 +120,18 @@ juryRouter.post('/teams/:id/correct', requireUser, loadTeam, ah(async (req, res)
   res.json({ ok: true });
 }));
 
+juryRouter.post('/teams/:id/code', requireUser, loadTeam, ah(async (req, res) => {
+  const t = req.team;
+  const code = int(req.body.code);
+  const reason = str(req.body.reason, 300);
+  if (code == null || code < 0 || code > 3) bad('De incidentcode is 0, 1, 2 of 3.');
+  if (reason.length < 3) bad('Een wijziging van de incidentcode vraagt om een toelichting.');
+  await run('UPDATE teams SET code=? WHERE id=?', [code, t.id]);
+  await logEvent(t.day_id, 'INCIDENTCODE', 'v', `${t.name}: incidentcode ${t.code || 0} → ${code}${code === 0 ? ' (incident meester)' : ' (incident niet meester; geen compensatie)'} · “${reason}” · ${who(req)}`);
+  emit(t.day_id);
+  res.json({ ok: true });
+}));
+
 juryRouter.post('/teams/:id/correct-time', requireUser, loadTeam, ah(async (req, res) => {
   const t = req.team;
   const reason = str(req.body.reason, 300);

@@ -109,12 +109,12 @@ await jury.post(`/observers/${obs[4].id}/link`, { role_id: roles[0].id }, 409);
 const st0 = await obs[0].c.get('/observer/state');
 const stA = await obs[1].c.get('/observer/state');
 const itemsOf = (st) => st.criteria.flatMap((c) => c.items);
-assert.equal(itemsOf(st0).length, 30); // 29 beoordelingspunten + incident meester
+assert.equal(itemsOf(st0).length, 29);
 assert.equal(itemsOf(stA).length, 25);
 assert.deepEqual(stA.persons, ['111', '112']);
 assert.equal((await obs[4].c.get('/observer/state')).mode, 'coordinator');
 assert.equal((await obs[5].c.get('/observer/state')).mode, 'baan');
-ok('functies gekoppeld; waarnemer ziet alleen de eigen punten (Bev 30, Aanvalsploeg 25 per persoon)');
+ok('functies gekoppeld; waarnemer ziet alleen de eigen punten (Bev 29, Aanvalsploeg 25 per persoon)');
 
 console.log('Inzet starten en beoordelen');
 const t1 = teamIds[0];
@@ -152,7 +152,7 @@ counts.push(await scoreAll(obs[0], t1));
 counts.push(await scoreAll(obs[1], t1));
 counts.push(await scoreAll(obs[2], t1));
 counts.push(await scoreAll(obs[3], t1, { skipComp: true }));
-assert.deepEqual(counts, [30, 50, 50, 24]);
+assert.deepEqual(counts, [29, 50, 50, 24]);
 let js = await jury.get(`/days/${dayId}/state`);
 assert.equal(js.activeTeamId, t1);
 const kp = js.observers.find((o) => o.name === 'Anouk').progress;
@@ -216,6 +216,20 @@ assert.equal(T1.comp, 3);   // 1 compensatievraag niet beoordeeld = 3 punten
 assert.equal(T1.red, 120);  // redtijd < 1 minuut
 assert.equal(T1.total, T1.crit + T1.techBonus + T1.comp + T1.red);
 ok(`verzamelstaat klopt: technisch ${T1.crit} + bonificatie ${T1.techBonus} + compensatie ${T1.comp} + redtijd ${T1.red} = ${T1.total}`);
+
+// Compensatie alleen bij incidentcode 0 (incident meester); bij code 1, 2 of 3 geen score voor niet-beoordeelde afbouwpunten
+await jury.post(`/teams/${t1}/code`, { code: 2, reason: '' }, 400);
+await jury.post(`/teams/${t1}/code`, { code: 4, reason: 'test' }, 400);
+await jury.post(`/teams/${t1}/code`, { code: 2, reason: 'Niet alle slachtoffers gered' });
+js = await jury.get(`/days/${dayId}/state`);
+assert.equal(js.teams[0].code, 2);
+assert.equal(js.teams[0].comp, 0);
+assert.equal(js.teams[0].total, T1.total - 3);
+await jury.post(`/teams/${t1}/code`, { code: 0, reason: 'Hersteld na overleg' });
+js = await jury.get(`/days/${dayId}/state`);
+assert.equal(js.teams[0].comp, 3);
+assert.equal(js.teams[0].total, T1.total);
+ok('compensatie (3 punten per niet-beoordeelde afbouwvraag) alleen bij incidentcode 0; bij code 1, 2 of 3 geen score');
 
 console.log('Correcties en planning');
 await jury.post(`/teams/${t1}/correct`, { criterion_id: first.id, role_id: roles[0].id, person: 0, value: K, reason: '' }, 400);

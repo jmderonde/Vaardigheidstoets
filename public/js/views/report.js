@@ -51,12 +51,12 @@ export async function reportView(root, [dayId, teamId]) {
     <table><tbody>
      <tr><td>Technisch totaal</td><td style="text-align:right">${fmtN(V.tech)} punten</td></tr>
      <tr><td>Bonificatie technisch totaal</td><td style="text-align:right">+ ${fmtN(V.techBonus)}</td></tr>
-     <tr><td>Compensatie niet opgeruimd materiaal (${V.compN} × ${V.compPoints})</td><td style="text-align:right">+ ${fmtN(V.comp)}</td></tr>
+     <tr><td>Compensatie niet opgeruimd materiaal (${V.compN} × ${V.compPoints}${V.code ? `; incidentcode ${V.code}: geen compensatie` : ''})</td><td style="text-align:right">+ ${fmtN(V.comp)}</td></tr>
      ${Array.from({ length: V.victims }, (_, i) => `<tr><td>${i + 1}e slachtoffer: ${V.redTimes[i] != null ? dec(V.redTimes[i]) + ' minuten' : 'niet gered'}</td><td style="text-align:right">${V.redTimes[i] != null ? '+ ' + fmtN(V.redBonuses[i] ?? 0) : '0'} punten</td></tr>`).join('')}
      <tr><td>Bonificatie redtijd(en)</td><td style="text-align:right">+ ${fmtN(V.red)} punten</td></tr>
      <tr><td>Werktijd</td><td style="text-align:right">${dec(V.speelMs)} minuten</td></tr>
      <tr style="font-weight:700"><td>Totaal aantal punten</td><td style="text-align:right">${fmtN(V.total)}</td></tr></tbody></table>
-    <p style="margin-top:12px;font-weight:700">${V.incident === 1 ? '**** Het incident meester ****' : V.incident === 2 ? '**** Het incident NIET meester ****' : ''}${t.rescued_n < t.victims ? '<br>**** NIET alle slachtoffers gered ****' : ''}</p>
+    <p style="margin-top:12px;font-weight:700">${V.code === 0 ? '**** Het incident meester ****' : `**** Incident niet meester (code ${V.code}) ****`}${t.rescued_n < t.victims ? '<br>**** NIET alle slachtoffers gered ****' : ''}</p>
 
     <h2>Gemiddelde score per onderdeel</h2><p style="color:#555;font-size:12px;margin:0 0 6px">Balk = deze ploeg (gemiddelde punten, V = 6, G = 10), oranje streep = gemiddelde van alle ploegen.</p><table>${bars}</table>
 

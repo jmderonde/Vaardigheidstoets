@@ -84,4 +84,5 @@ export async function migrate() {
   await addColumn('criteria', 'comp', 'INTEGER DEFAULT 0');
   await addColumn('criteria', 'active', 'INTEGER DEFAULT 1');
   await addColumn('corrections', 'person', 'INTEGER DEFAULT 0');
+  await addColumn('teams', 'code', 'INTEGER DEFAULT 0'); // incidentcode: 0 = incident meester, 1-3 = niet meester
 }

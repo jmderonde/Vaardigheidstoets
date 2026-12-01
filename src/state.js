@@ -6,7 +6,7 @@ const ONLINE_MS = 30000;
 
 const teamView = (t, r, s, rs = []) => ({
   victims: s.victims, rescued_n: rs.length || (t.rescued_at ? s.victims : 0), rescues: rs.map((x) => x.at - t.started_at),
-  id: t.id, name: t.name, sort: t.sort, meld: t.meld, start: t.start, status: r.status,
+  id: t.id, name: t.name, sort: t.sort, meld: t.meld, start: t.start, status: r.status, code: r.code,
   out: !!t.out, out_reason: t.out_reason, gemeld_at: t.gemeld_at, ready_at: t.ready_at, ready_by: t.ready_by,
   started_at: t.started_at, rescued_at: t.rescued_at, ended_at: t.ended_at, locked: !!t.locked, wrap_end: wrapEnd(t, s),
   crit: r.crit, techBonus: r.techBonus, comp: r.comp, compN: r.compN, red: r.red, redBonuses: r.redBonuses, total: r.total,
@@ -70,7 +70,7 @@ function verzamelstaat(cfg, r) {
     });
   });
   return {
-    columns, tech: r.crit, techBonus: r.techBonus, comp: r.comp, compN: r.compN, compPoints: cfg.settings.compPoints,
+    columns, tech: r.crit, techBonus: r.techBonus, comp: r.comp, compN: r.compN, compPoints: cfg.settings.compPoints, code: r.code,
     red: r.red, redBonuses: r.redBonuses, redTimes: r.redTimes, victims: cfg.settings.victims, speelMs: r.speelMs, total: r.total, incident: r.incident,
   };
 }
