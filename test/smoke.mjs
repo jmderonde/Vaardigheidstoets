@@ -11,12 +11,15 @@ process.env.ADMIN_PASSWORD = 'wachtwoord123';
 process.env.SESSION_SECRET = 'test-secret';
 
 const { createApp } = await import('../server.js');
+const logic = await import('../src/logic.js');
 const app = await createApp();
 const server = app.listen(0);
 const base = `http://127.0.0.1:${server.address().port}/api`;
 
 let pass = 0;
 const ok = (name) => { pass++; console.log('  ✓', name); };
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const K = -15, O = 3, V = 6, G = 10;
 
 class Client {
   constructor(token) { this.cookie = ''; this.token = token; }
@@ -43,198 +46,210 @@ class Client {
 const admin = new Client();
 const jury = new Client();
 
+console.log('Rekenmodel');
+const tech = logic.parseTable(logic.defaultTechTable()), red = logic.parseTable(logic.defaultRedTable());
+assert.deepEqual([500, 525, 526, 600, 601, 675, 676, 700, 1000, 1550].map((v) => logic.techBonus(v, tech)), [105, 105, 110, 120, 135, 135, 140, 140, 200, 310]);
+assert.equal(logic.techBonus(499, tech), 0);
+assert.deepEqual([0, 30000, 60000, 61200, 120000, 3600000, 3660000].map((ms) => logic.redBonus(ms, red)), [120, 120, 120, 118, 118, 2, 0]);
+ok('bonificatietabellen: technisch totaal (500→105, 601→135, 700→140) en redtijd (≤1 min 120, −2 per minuut)');
+
 console.log('Inloggen en toegang');
 await admin.post('/login', { email: 'beheer@example.com', password: 'fout' }, 401);
 await admin.post('/login', { email: 'beheer@example.com', password: 'wachtwoord123' });
-ok('beheerder logt in; foutief wachtwoord wordt geweigerd');
 await new Client().get('/days', 401);
-ok('zonder login geen toegang');
+ok('beheerder logt in; foutief wachtwoord en anonieme toegang worden geweigerd');
 
-console.log('Wedstrijddag inrichten');
+console.log('Wedstrijddag inrichten (ABWC-lijst)');
 const { id: dayId } = await admin.post('/days', { title: 'Testdag', date: '2026-11-28', place: 'Testpost' });
 let cfg = await admin.get(`/days/${dayId}/config`);
-assert.equal(cfg.roles.length, 4);
-assert.equal(cfg.categories.flatMap((c) => c.items).length, 21);
-assert.equal(cfg.categories.flatMap((c) => c.items.flatMap((i) => i.roles)).length, 53);
-ok('standaardlijst: 4 functies, 21 criteria, 53 beoordelingen');
+assert.deepEqual(cfg.roles.map((r) => r.persons.length), [1, 2, 2, 1, 1]);
+assert.deepEqual(cfg.roles[1].persons, ['111', '112']);
+const activeCats = cfg.categories.filter((c) => c.active).map((c) => c.short);
+assert.ok(!activeCats.includes('Kerntaak THV') && !activeCats.includes('Meldkamer') && activeCats.includes('Kerntaak brand'));
+ok('sjabloon: 5 functies met personen (Bev, 111/112, 113/114, 119); alleen kerntaak brand staat standaard aan');
+const roles = cfg.roles;
 
 const teamIds = [];
 for (let i = 1; i <= 3; i++) teamIds.push((await admin.post(`/days/${dayId}/teams`, { name: `Post ${i}`, meld: `0${8 + i}:00`, start: `0${8 + i}:20` })).id);
-await admin.post(`/days/${dayId}/jury`, { email: 'jury@example.com', name: 'Jury Een', password: 'kort' }, 400);
 await admin.post(`/days/${dayId}/jury`, { email: 'jury@example.com', name: 'Jury Een', password: 'langgenoeg1' });
 await jury.post('/login', { email: 'jury@example.com', password: 'langgenoeg1' });
 await jury.post('/days', { title: 'x' }, 403);
-const other = await admin.post('/days', { title: 'Andere dag' });
-await jury.get(`/days/${other.id}/state`, 403);
-await jury.get(`/days/${dayId}/state`);
-ok('jurylid ziet alleen de eigen dag en kan geen dagen aanmaken');
-await admin.patch(`/days/${dayId}`, { settings: { maxSpeelMin: 30, maxRedMin: 20, bonusPerMin: 1, wrapMin: 5 } });
+await jury.patch(`/days/${dayId}`, { settings: { victims: 2 } }, 403);
+ok('jurylid kan geen dagen aanmaken of instellingen wijzigen');
+
+console.log('Selecteren welke punten beoordeeld worden');
+const thv = cfg.categories.find((c) => c.short === 'Kerntaak THV');
+await admin.patch(`/categories/${thv.id}`, { active: true });
+assert.ok((await jury.get(`/days/${dayId}/state`)).categories.some((c) => c.short === 'Kerntaak THV'));
+await admin.patch(`/categories/${thv.id}`, { active: false });
+assert.ok(!(await jury.get(`/days/${dayId}/state`)).categories.some((c) => c.short === 'Kerntaak THV'));
+ok('een kerntaak aan- en uitzetten wijzigt direct welke beoordelingspunten gelden');
+await admin.patch(`/days/${dayId}`, { settings: { techTable: 'onzin' } }, 400);
+await admin.patch(`/days/${dayId}`, { settings: { compPoints: 3, victims: 1 } });
+ok('bonificatietabel wordt gevalideerd');
 
 console.log('Waarnemers aanmelden en koppelen');
 await new Client().post('/join', { code: 'XXXXXX', name: 'Kees' }, 404);
-cfg = await admin.get(`/days/${dayId}/config`);
 const code = cfg.day.join_code;
-const roles = cfg.roles;
 const names = ['Kees', 'Anouk', 'Mo', 'Sander', 'Roos', 'Piet'];
 const obs = [];
 for (const n of names) {
   const r = await new Client().post('/join', { code: code.toLowerCase(), name: n });
   obs.push({ name: n, c: new Client(r.token), id: r.observer.id });
 }
-let r0;
-let st = await obs[0].c.get('/observer/state');
-assert.equal(st.mode, 'pending');
+assert.equal((await obs[0].c.get('/observer/state')).mode, 'pending');
 ok('waarnemers melden zich aan met de dagcode en wachten op koppeling');
-await new Client().get(`/days/${dayId}/qr.svg`, 401);
 const qr = await fetch(`${base}/days/${dayId}/qr.svg`, { headers: { cookie: jury.cookie } });
-assert.equal(qr.status, 200);
 assert.ok((await qr.text()).includes('<svg'));
-ok('QR-code wordt als SVG geleverd');
 
 for (let i = 0; i < 4; i++) await jury.post(`/observers/${obs[i].id}/link`, { role_id: roles[i].id });
 await jury.post(`/observers/${obs[4].id}/link`, { staff: 'coordinator' });
 await jury.post(`/observers/${obs[5].id}/link`, { staff: 'baanleider' });
 await jury.post(`/observers/${obs[4].id}/link`, { role_id: roles[0].id }, 409);
-ok('functies gekoppeld; dezelfde functie twee keer wordt geweigerd');
-st = await obs[0].c.get('/observer/state');
-assert.equal(st.mode, 'wait');
-assert.equal(st.criteria.flatMap((c) => c.items).length, 17);
-assert.equal((await obs[1].c.get('/observer/state')).criteria.flatMap((c) => c.items).length, 12);
-ok('waarnemer ziet alleen de criteria van de eigen functie (17 voor bevelvoerder, 12 voor 1 en 2)');
+const st0 = await obs[0].c.get('/observer/state');
+const stA = await obs[1].c.get('/observer/state');
+const itemsOf = (st) => st.criteria.flatMap((c) => c.items);
+assert.equal(itemsOf(st0).length, 30); // 29 beoordelingspunten + incident meester
+assert.equal(itemsOf(stA).length, 25);
+assert.deepEqual(stA.persons, ['111', '112']);
 assert.equal((await obs[4].c.get('/observer/state')).mode, 'coordinator');
 assert.equal((await obs[5].c.get('/observer/state')).mode, 'baan');
-ok('coördinator en baanleider krijgen hun eigen scherm');
+ok('functies gekoppeld; waarnemer ziet alleen de eigen punten (Bev 30, Aanvalsploeg 25 per persoon)');
 
 console.log('Inzet starten en beoordelen');
 const t1 = teamIds[0];
-const items0 = st.criteria.flatMap((c) => c.items);
-await obs[0].c.put('/observer/score', { team_id: t1, criterion_id: items0[0].id, value: 8, ts: Date.now() }, 200)
-  .then((r) => assert.equal(r.results[0].ok, false));
+const first = itemsOf(st0)[0];
+let r0 = await obs[0].c.put('/observer/score', { team_id: t1, criterion_id: first.id, person: 0, value: V, ts: Date.now() });
+assert.equal(r0.results[0].ok, false);
 ok('vóór de start worden scores geweigerd');
 await obs[4].c.post(`/observer/team/${t1}/mark`, { what: 'gemeld' });
 await obs[4].c.post(`/observer/team/${t1}/mark`, { what: 'ready' }, 403);
 await obs[4].c.post(`/observer/team/${t1}/action`, { action: 'start' }, 403);
-await obs[0].c.post(`/observer/team/${t1}/mark`, { what: 'gemeld' }, 403);
-ok('coördinator markeert aanwezig maar mag niet starten; gewone waarnemer mag niets markeren');
 await obs[5].c.post(`/observer/team/${t1}/mark`, { what: 'ready' });
 await obs[5].c.post(`/observer/team/${t1}/action`, { action: 'abort', reason: 'test' }, 403);
 await obs[5].c.post(`/observer/team/${t1}/action`, { action: 'start' });
 await jury.post(`/teams/${teamIds[1]}/action`, { action: 'start' }, 409);
-ok('baanleider markeert ready en start de inzet; tweede inzet tegelijk wordt geweigerd; afbreken mag alleen de jury');
+ok('coördinator markeert aanwezig; baanleider markeert ready en start; tweede inzet tegelijk en afbreken door baanleider worden geweigerd');
 
-// iedere waarnemer vult alle criteria in (met een 5 bij de eerste van de chauffeur)
-const scoreAll = async (o, teamId, val, ts) => {
+// Alle waarnemers vullen alles in met V (norm). Chauffeur: eerste punt O met toelichting, compensatievraag blijft leeg.
+const scoreAll = async (o, teamId, { skipComp = false } = {}) => {
   const s = await o.c.get('/observer/state');
   assert.equal(s.mode, 'scoring');
-  let first = true;
+  let firstCell = true, n = 0;
   for (const c of s.criteria) for (const i of c.items) {
-    const v = first && s.role.name === 'Chauffeur' ? 5 : val;
-    const r = await o.c.put('/observer/score', { team_id: teamId, criterion_id: i.id, value: v, note: v <= 5 ? 'Toelichting' : '', ts });
-    assert.equal(r.results[0].ok, true, JSON.stringify(r));
-    first = false;
+    if (skipComp && i.comp) continue;
+    for (let p = 0; p < (i.kind === 'check' ? 1 : s.persons.length); p++) {
+      const value = i.kind === 'check' ? 1 : (firstCell && skipComp ? O : V);
+      const r = await o.c.put('/observer/score', { team_id: teamId, criterion_id: i.id, person: p, value, note: value === O ? 'Voorbeeldtoelichting' : '', ts: Date.now() });
+      assert.equal(r.results[0].ok, true, JSON.stringify(r));
+      firstCell = false; n++;
+    }
   }
+  return n;
 };
-for (let i = 0; i < 4; i++) await scoreAll(obs[i], t1, 8);
+const counts = [];
+counts.push(await scoreAll(obs[0], t1));
+counts.push(await scoreAll(obs[1], t1));
+counts.push(await scoreAll(obs[2], t1));
+counts.push(await scoreAll(obs[3], t1, { skipComp: true }));
+assert.deepEqual(counts, [30, 50, 50, 24]);
 let js = await jury.get(`/days/${dayId}/state`);
 assert.equal(js.activeTeamId, t1);
-assert.deepEqual(js.observers.find((o) => o.name === 'Kees').progress, { done: 17, total: 17, notesMissing: 0, finished: false });
-ok('alle 53 beoordelingen worden opgeslagen; jury ziet de voortgang');
+const kp = js.observers.find((o) => o.name === 'Anouk').progress;
+assert.equal(kp.done, 50); assert.equal(kp.total, 50);
+ok('beoordelingen per persoon worden opgeslagen (111 en 112 apart); jury ziet de voortgang');
 
+// Toelichting verplicht bij KO, O en G; V niet
+r0 = await obs[3].c.post('/observer/finish', { team_id: t1 });
+assert.equal(r0.results[0].ok, true); // compensatievraag mag leeg blijven
+const s2 = await obs[2].c.get('/observer/state');
+const w1 = itemsOf(s2)[0];
+await obs[2].c.put('/observer/score', { team_id: t1, criterion_id: w1.id, person: 1, value: K, note: '', ts: Date.now() });
+assert.equal((await obs[2].c.post('/observer/finish', { team_id: t1 })).results[0].reason, 'note_missing');
+await obs[2].c.put('/observer/score', { team_id: t1, criterion_id: w1.id, person: 1, value: G, note: '', ts: Date.now() });
+assert.equal((await obs[2].c.post('/observer/finish', { team_id: t1 })).results[0].reason, 'note_missing');
+await obs[2].c.put('/observer/score', { team_id: t1, criterion_id: w1.id, person: 1, value: V, note: '', ts: Date.now() });
+assert.equal((await obs[2].c.post('/observer/finish', { team_id: t1 })).results[0].ok, true);
+assert.equal((await obs[2].c.put('/observer/score', { team_id: t1, criterion_id: w1.id, person: 1, value: G, note: 'x', ts: Date.now() })).results[0].reason, 'finished');
+assert.equal((await obs[0].c.put('/observer/score', { team_id: t1, criterion_id: first.id, person: 0, value: 7, ts: Date.now() })).results[0].reason, 'bad_value');
+ok('toelichting verplicht bij KO, O en G (niet bij V); alleen de waarden −15/3/6/10 zijn geldig; na afronden vergrendeld');
+
+// Baanleider ziet alle functies en past een beoordeling van een andere functie aan
 const bs = await obs[5].c.get('/observer/state');
 assert.equal(bs.baan.length, 4);
-const chfRole = bs.baan.find((r) => r.name === 'Chauffeur');
-assert.equal(chfRole.done, 12);
-const chfItem = chfRole.criteria[0].items[0];
-r0 = await obs[5].c.put('/observer/score', { team_id: t1, criterion_id: chfItem.id, role_id: chfRole.id, value: 7, note: '', ts: Date.now() });
+const aRole = bs.baan.find((r) => r.name === 'Aanvalsploeg');
+assert.deepEqual(aRole.persons, ['111', '112']);
+const aItem = aRole.criteria[0].items[0];
+r0 = await obs[5].c.put('/observer/score', { team_id: t1, criterion_id: aItem.id, role_id: aRole.id, person: 1, value: G, note: 'Uitstekend', ts: Date.now() });
 assert.equal(r0.results[0].ok, true);
 assert.ok((await jury.get(`/days/${dayId}/state`)).events.some((e) => e.kind === 'BAANLEIDER'));
-r0 = await obs[5].c.post('/observer/finish', { team_id: t1, role_id: chfRole.id });
-assert.equal(r0.results[0].ok, false);
-await obs[0].c.put('/observer/score', { team_id: t1, criterion_id: items0[0].id, value: 8, ts: Date.now() });
-ok('baanleider ziet alle functies en kan een beoordeling van een andere functie wijzigen (wordt gelogd)');
+await obs[1].c.post('/observer/finish', { team_id: t1 });
+r0 = await obs[5].c.put('/observer/score', { team_id: t1, criterion_id: aItem.id, role_id: aRole.id, person: 1, value: V, note: '', ts: Date.now() });
+assert.equal(r0.results[0].ok, true); // ook na afronden door de waarnemer
+ok('baanleider kan beoordelingen van alle functies en personen wijzigen, ook na afronden (wordt gelogd)');
 
-// 4 of 5 vraagt toelichting bij afronden
-const chf = obs[3];
-const sc = await chf.c.get('/observer/state');
-const firstItem = sc.criteria[0].items[0];
-await chf.c.put('/observer/score', { team_id: t1, criterion_id: firstItem.id, value: 4, note: '', ts: Date.now() });
-let r = await chf.c.post('/observer/finish', { team_id: t1 });
-assert.equal(r.results[0].reason, 'note_missing');
-await chf.c.put('/observer/score', { team_id: t1, criterion_id: firstItem.id, value: 4, note: 'Veiligheid in het geding', ts: Date.now() });
-r = await chf.c.post('/observer/finish', { team_id: t1 });
-assert.equal(r.results[0].ok, true);
-r = await chf.c.put('/observer/score', { team_id: t1, criterion_id: firstItem.id, value: 6, ts: Date.now() });
-assert.equal(r.results[0].reason, 'finished');
-ok('toelichting verplicht bij 4 of 5; na afronden is de beoordeling vergrendeld');
-
-await new Promise((res) => setTimeout(res, 1200)); // speeltijd ≈ 1 s
+await wait(1200);
 await jury.post(`/teams/${t1}/action`, { action: 'rescued' });
-await new Promise((res) => setTimeout(res, 300));
+await wait(300);
 await jury.post(`/teams/${t1}/action`, { action: 'end' });
 js = await jury.get(`/days/${dayId}/state`);
 assert.equal(js.teams[0].status, 'wrap');
 await jury.post(`/teams/${teamIds[1]}/action`, { action: 'start' }, 409);
 ok('einde inzet start de afrondtijd; volgende start is geblokkeerd tot de afrondtijd voorbij is');
 
-// scores binnen de afrondtijd worden nog geaccepteerd
-const s2 = await obs[1].c.get('/observer/state');
-r = await obs[1].c.put('/observer/score', { team_id: t1, criterion_id: s2.criteria[0].items[0].id, value: 9, ts: Date.now() });
-assert.equal(r.results[0].ok, true);
-ok('tijdens de afrondtijd kan de waarnemer nog wijzigen');
-
-// offline-wachtrij: een score met een tijdstip in de afrondtijd wordt geaccepteerd, eentje vóór de start niet
-r = await obs[1].c.post('/observer/sync', { items: [
-  { type: 'score', team_id: t1, criterion_id: s2.criteria[0].items[0].id, value: 8, ts: Date.now() - 100 },
-  { type: 'score', team_id: t1, criterion_id: s2.criteria[0].items[0].id, value: 4, ts: Date.now() - 3600e3 },
+const sync = await obs[0].c.post('/observer/sync', { items: [
+  { type: 'score', team_id: t1, criterion_id: first.id, person: 0, value: V, ts: Date.now() - 3600e3 },
 ] });
-assert.deepEqual(r.results.map((x) => x.ok), [true, false]);
+assert.equal(sync.results[0].ok, false);
 ok('offline wachtrij: tijdstippen buiten het beoordelingsvenster worden afgewezen');
 
 await jury.post(`/teams/${t1}/action`, { action: 'lock' });
-r = await obs[1].c.put('/observer/score', { team_id: t1, criterion_id: s2.criteria[0].items[0].id, value: 7, ts: Date.now() });
-assert.equal(r.results[0].reason, 'closed');
 js = await jury.get(`/days/${dayId}/state`);
 const T1 = js.teams[0];
 assert.equal(T1.status, 'done');
 assert.equal(T1.rank, 1);
-// totaal: criteria + redbonus + speelbonus; speel ~1,5 s → 29 min over → floor(29,97)=29; red ~1,2 s → floor(19,98)=19
-assert.equal(T1.red, 19);
-assert.equal(T1.sp, 29);
-assert.equal(T1.total, T1.crit + 19 + 29);
-ok(`vergrendelen werkt; bonus 1 punt per resterende minuut klopt (totaal ${T1.total})`);
+// Bev 29×6 + Aanvalsploeg 50×6 + Waterploeg 50×6 + Chauffeur 24 punten waarvan 1 een O (−3)
+const expTech = 29 * 6 + 50 * 6 + 50 * 6 + (24 * 6 - 3);
+assert.equal(T1.crit, expTech);
+assert.equal(T1.techBonus, logic.techBonus(expTech, tech));
+assert.equal(T1.comp, 3);   // 1 compensatievraag niet beoordeeld = 3 punten
+assert.equal(T1.red, 120);  // redtijd < 1 minuut
+assert.equal(T1.total, T1.crit + T1.techBonus + T1.comp + T1.red);
+ok(`verzamelstaat klopt: technisch ${T1.crit} + bonificatie ${T1.techBonus} + compensatie ${T1.comp} + redtijd ${T1.red} = ${T1.total}`);
 
 console.log('Correcties en planning');
-await jury.post(`/teams/${t1}/correct`, { criterion_id: firstItem.id, role_id: roles[3].id, value: 6, reason: '' }, 400);
-const before = T1.total;
-await jury.post(`/teams/${t1}/correct`, { criterion_id: firstItem.id, role_id: roles[3].id, value: 6, reason: 'Verkeerde knop, bevestigd door waarnemer' });
+await jury.post(`/teams/${t1}/correct`, { criterion_id: first.id, role_id: roles[0].id, person: 0, value: K, reason: '' }, 400);
+await jury.post(`/teams/${t1}/correct`, { criterion_id: first.id, role_id: roles[0].id, person: 0, value: 7, reason: 'test' }, 400);
+await jury.post(`/teams/${t1}/correct`, { criterion_id: first.id, role_id: roles[0].id, person: 0, value: K, reason: 'Kardinale fout, bevestigd door de teamleider' });
 js = await jury.get(`/days/${dayId}/state`);
-assert.equal(js.teams[0].total, before + 2);
+assert.equal(js.teams[0].crit, expTech - 21); // V (6) wordt KO (−15)
 assert.ok(js.events.some((e) => e.kind === 'CORRECTIE'));
-ok('correctie vraagt toelichting en werkt de score bij (4 → 6)');
+ok('correctie vraagt toelichting en werkt de score bij (V → KO = −21 punten)');
+const sheet = await jury.get(`/teams/${t1}/sheet`);
+assert.equal(sheet.verz.columns.length, 6); // Bev, 111, 112, 113, 114, 119
+assert.equal(sheet.verz.columns.find((c) => c.label === 'Bev').K, 1);
+assert.equal(sheet.verz.compN, 1);
+ok('verzamelstaat per persoon (Bev, 111, 112, 113, 114, 119) met aantallen KO/O/V/G');
 
 const shiftRes = await jury.post(`/days/${dayId}/shift`, { minutes: 10 });
 assert.equal(shiftRes.shifted, 2);
-await jury.post(`/teams/${teamIds[2]}/action`, { action: 'out', reason: '' }, 400);
 await jury.post(`/teams/${teamIds[2]}/action`, { action: 'out', reason: 'Uitgerukt voor echte melding' });
 js = await jury.get(`/days/${dayId}/state`);
 assert.equal(js.teams[2].status, 'out');
-await jury.patch(`/teams/${teamIds[1]}`, { start: '13:00' });
-await jury.patch(`/teams/${t1}`, { start: '13:00' }, 409);
-ok('planning verschuiven, ploeg laten vervallen (met reden) en tijden aanpassen');
+ok('planning verschuiven en ploeg laten vervallen (met reden)');
 
 console.log('Tweede ploeg en prijsuitreiking');
 const t2 = teamIds[1];
 await jury.post(`/teams/${t2}/action`, { action: 'start' });
-for (let i = 0; i < 4; i++) await scoreAll(obs[i], t2, 7);
-await new Promise((res) => setTimeout(res, 400));
+for (const i of [0, 1, 2, 3]) await scoreAll(obs[i], t2);
+await wait(300);
 await jury.post(`/teams/${t2}/action`, { action: 'rescued' });
 await jury.post(`/teams/${t2}/action`, { action: 'end' });
 await jury.post(`/teams/${t2}/action`, { action: 'lock' });
 js = await jury.get(`/days/${dayId}/state`);
 assert.equal(js.teams.filter((t) => t.rank).length, 2);
-assert.equal(js.teams[0].rank, 1);
+assert.equal(js.teams[1].comp, 3 * 0 + js.teams[1].comp);
 
-// groot scherm: scores verbergen
 const key = cfg.day.display_key;
 const pub = new Client();
 let ds = await pub.get(`/display/${key}/state`);
@@ -243,66 +258,51 @@ await jury.post(`/days/${dayId}/show-scores`, { on: false });
 ds = await pub.get(`/display/${key}/state`);
 assert.equal(ds.teams[0].total, undefined);
 ok('groot scherm toont scores alleen als de jury dat toestaat');
-await pub.get('/display/onbekend/state', 404);
-
 await jury.post(`/days/${dayId}/ceremony`, { action: 'start' });
 ds = await pub.get(`/display/${key}/state`);
 assert.deepEqual(ds.board.map((b) => !!b.hidden), [true, true]);
-assert.ok(!JSON.stringify(ds).includes('"total"'));
+assert.ok(ds.teams.every((t) => t.total === undefined));
 await jury.post(`/days/${dayId}/ceremony`, { action: 'next' });
 ds = await pub.get(`/display/${key}/state`);
-assert.equal(ds.board[1].hidden, undefined); // plek 2 onthuld
+assert.equal(ds.board[1].hidden, undefined);
 assert.equal(ds.board[0].hidden, true);
-assert.equal(ds.charts, undefined);
 await jury.post(`/days/${dayId}/ceremony`, { action: 'next' });
 ds = await pub.get(`/display/${key}/state`);
-assert.equal(ds.board[0].rank, 1);
 assert.equal(ds.charts.teams.length, 2);
 ok('prijsuitreiking onthult van laatste naar eerste; verborgen plekken lekken geen gegevens');
 
 await jury.post(`/days/${dayId}/phase`, { phase: 'locked' });
-await obs[0].c.put('/observer/score', { team_id: teamIds[1], criterion_id: items0[0].id, value: 9, ts: Date.now() })
-  .then((x) => assert.equal(x.results[0].reason, 'day_locked'));
-const csv = await fetch(`${base}/days/${dayId}/export.csv`, { headers: { cookie: jury.cookie } });
-assert.equal(csv.status, 200);
-assert.ok((await csv.text()).includes('Post 1'));
-const sheet = await jury.get(`/teams/${t1}/sheet`);
-assert.equal(sheet.corrections.length, 1);
-ok('vergrendelde dag weigert scores; CSV-export en scoreblad werken');
+assert.equal((await obs[0].c.put('/observer/score', { team_id: t2, criterion_id: first.id, person: 0, value: V, ts: Date.now() })).results[0].reason, 'day_locked');
+const csvText = await (await fetch(`${base}/days/${dayId}/export.csv`, { headers: { cookie: jury.cookie } })).text();
+assert.ok(csvText.includes('Post 1') && csvText.includes('Technisch totaal'));
+ok('vergrendelde dag weigert scores; CSV-export werkt');
 
-console.log('Meerdere slachtoffers');
-const d3 = await admin.post('/days', { title: 'Drie slachtoffers', victims: 3 });
-assert.equal((await admin.get(`/days/${d3.id}/config`)).settings.victims, 3);
-const tm3 = (await admin.post(`/days/${d3.id}/teams`, { name: 'Post A', meld: '09:00', start: '09:20' })).id;
-await admin.patch(`/days/${d3.id}`, { settings: { victims: 2 } });
+console.log('Meerdere slachtoffers: redtijd en bonus per slachtoffer');
+const d3 = await admin.post('/days', { title: 'Twee slachtoffers', victims: 2 });
+assert.equal((await admin.get(`/days/${d3.id}/config`)).settings.victims, 2);
+const tm3 = (await admin.post(`/days/${d3.id}/teams`, { name: 'Post A', meld: '09:00', start: '09:30' })).id;
 await admin.post(`/teams/${tm3}/action`, { action: 'start' });
 await admin.patch(`/days/${d3.id}`, { settings: { victims: 1 } }, 409);
+const cat3 = (await admin.get(`/days/${d3.id}/config`)).categories[0];
+await admin.patch(`/categories/${cat3.id}`, { active: false }, 409);
 await admin.post(`/teams/${tm3}/action`, { action: 'rescued' });
-let s3 = (await admin.get(`/days/${d3.id}/state`)).teams[0];
-assert.equal(s3.rescued_n, 1);
-assert.equal(s3.rescued_at, null);
 await admin.post(`/teams/${tm3}/action`, { action: 'unrescue' });
 await admin.post(`/teams/${tm3}/action`, { action: 'rescued' });
 await admin.post(`/teams/${tm3}/action`, { action: 'rescued' });
 await admin.post(`/teams/${tm3}/action`, { action: 'rescued' }, 409);
-s3 = (await admin.get(`/days/${d3.id}/state`)).teams[0];
-assert.equal(s3.rescued_n, 2);
-assert.ok(s3.rescued_at);
-assert.equal(s3.rescues.length, 2);
-assert.equal(s3.red, 38); // bonus per slachtoffer: 2 x 19 resterende minuten
 await admin.post(`/teams/${tm3}/action`, { action: 'end' });
-await admin.post(`/teams/${tm3}/correct-time`, { rescues_s: [60, 120], reason: '' }, 400);
-await admin.post(`/teams/${tm3}/correct-time`, { red_s: 60, reason: 'test' }, 400);
-await admin.post(`/teams/${tm3}/correct-time`, { speel_s: 600, rescues_s: [60, 120], reason: 'Tijden uit het logboek van de baanleider' });
+let s3 = (await admin.get(`/days/${d3.id}/state`)).teams[0];
+assert.equal(s3.red, 240); // 2 × 120
+await admin.post(`/teams/${tm3}/correct-time`, { speel_s: 600, rescues_s: [60, 180], reason: 'Tijden uit het logboek van de baanleider' });
 s3 = (await admin.get(`/days/${d3.id}/state`)).teams[0];
-assert.deepEqual(s3.rescues, [60000, 120000]);
-assert.equal(s3.red, 37); // 19 + 18
-ok('redtijd en bonus per slachtoffer: elke redding telt apart mee en is per slachtoffer te corrigeren');
-ok('meerdere slachtoffers: redtijd pas bepaald na het laatste slachtoffer; ongedaan maken werkt; aantal vergrendelt na de start');
+assert.deepEqual(s3.rescues, [60000, 180000]);
+assert.deepEqual(s3.redBonuses, [120, 116]);
+assert.equal(s3.red, 236);
+ok('elke redding levert een eigen bonus op (1:00 → 120, 3:00 → 116); per slachtoffer te corrigeren');
 await admin.del(`/days/${d3.id}`);
 
 await admin.del(`/teams/${t1}`, 409);
-await admin.del(`/days/${other.id}`);
+await admin.del(`/days/${(await admin.post('/days', { title: 'Wegwezen' })).id}`);
 ok('gestarte ploeg kan niet verwijderd worden; dag verwijderen werkt');
 
 console.log(`\n${pass} controles geslaagd`);

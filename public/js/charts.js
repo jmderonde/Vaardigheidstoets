@@ -1,7 +1,7 @@
 // Grafieken voor de prijsuitreiking. Invoer: de "charts"-gegevens uit /api/display/:key/state.
 import { esc, fmtMs, fmtN, f1 } from './lib.js';
 
-const SC_MIN = 4, SC_MAX = 10;
+const SC_MIN = 0, SC_MAX = 10; // gemiddelde punten per beoordelingspunt (KO telt als 0 in de grafiek)
 const catLabel = (c) => c.short || c.name;
 const dark = true;
 
@@ -16,7 +16,7 @@ export function stackChart(teams) {
     const y = top + i * rh + 6;
     let cx = 0;
     g += `<text x="${L - 10}" y="${y + 14}" text-anchor="end" class="ink">${x.rank}. ${esc(x.name)}</text>`;
-    [[x.crit, '#38bdf8', 'Criteria'], [x.red, '#fb923c', 'Bonus redtijd'], [x.sp, '#34d399', 'Bonus speeltijd']].forEach(([v, c, n]) => {
+    [[x.crit, '#38bdf8', 'Technisch totaal'], [x.techBonus, '#a78bfa', 'Bonificatie technisch'], [x.comp, '#34d399', 'Compensatie'], [x.red, '#fb923c', 'Bonificatie redtijd']].forEach(([v, c, n]) => {
       if (v <= 0) return;
       const x1 = sx(cx), w = sx(cx + v) - x1;
       g += `<rect x="${x1}" y="${y}" width="${Math.max(w, 0)}" height="20" fill="${c}" stroke="#0a1424" stroke-width="2" data-tip="${esc(x.name)} · ${n}: ${fmtN(v)}"/>`;
@@ -24,7 +24,7 @@ export function stackChart(teams) {
     });
     g += `<text x="${sx(x.total) + 8}" y="${y + 15}" class="ink" style="font-weight:700">${fmtN(x.total)}</text>`;
   });
-  return `<div class="legend"><span><i style="background:#38bdf8"></i>Criteria</span><span><i style="background:#fb923c"></i>Bonus redtijd</span><span><i style="background:#34d399"></i>Bonus speeltijd</span></div>
+  return `<div class="legend"><span><i style="background:#38bdf8"></i>Technisch totaal</span><span><i style="background:#a78bfa"></i>Bonificatie technisch</span><span><i style="background:#34d399"></i>Compensatie</span><span><i style="background:#fb923c"></i>Bonificatie redtijd</span></div>
    <svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Totaalscore per post">${ax}${g}</svg>`;
 }
 
@@ -38,7 +38,7 @@ export function radarChart(c, teamName) {
   const mine = c.categories.map((k) => team.catAvg[k.id] ?? SC_MIN);
   const avg = c.categories.map((k) => { const v = c.teams.map((t) => t.catAvg[k.id]).filter((x) => x != null); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : SC_MIN; });
   let g = '';
-  [6, 8, 10].forEach((v) => {
+  [3, 6, 10].forEach((v) => {
     g += `<polygon points="${c.categories.map((_, i) => pt(i, v).join(',')).join(' ')}" fill="none" stroke="rgba(56,189,248,.18)"/><text x="${cx + 4}" y="${cy - R * (v - SC_MIN) / (SC_MAX - SC_MIN) - 2}" style="fill:#6f86a3">${v}</text>`;
   });
   c.categories.forEach((k, i) => {
@@ -73,7 +73,7 @@ export function scatter(c) {
   const ystep = Math.max(10, Math.ceil((y1 - y0) / 5 / 10) * 10);
   for (let v = y0; v <= y1; v += ystep) g += `<line x1="${L}" x2="${W - R}" y1="${sy(v)}" y2="${sy(v)}" stroke="rgba(56,189,248,.14)"/><text x="${L - 8}" y="${sy(v) + 4}" text-anchor="end">${v}</text>`;
   for (let v = x0; v <= x1; v += Math.max(1, Math.ceil((x1 - x0) / 8))) g += `<text x="${sx(v)}" y="${H - 24}" text-anchor="middle">${v}</text>`;
-  g += `<text x="${(L + W - R) / 2}" y="${H - 6}" text-anchor="middle">Speeltijd (minuten)</text><text x="12" y="${(T + H - B) / 2}" text-anchor="middle" transform="rotate(-90 12 ${(T + H - B) / 2})">Totaalscore</text>`;
+  g += `<text x="${(L + W - R) / 2}" y="${H - 6}" text-anchor="middle">Werktijd (minuten)</text><text x="12" y="${(T + H - B) / 2}" text-anchor="middle" transform="rotate(-90 12 ${(T + H - B) / 2})">Totaalscore</text>`;
   c.teams.forEach((t) => {
     if (t.speelMs == null) return;
     const x = sx(t.speelMs / 60000), y = sy(t.total);
@@ -92,7 +92,7 @@ export function awards(c) {
   const fr = c.teams.filter((t) => t.redMs != null).sort((a, b) => a.redMs - b.redMs)[0];
   const fs = c.teams.filter((t) => t.speelMs != null).sort((a, b) => a.speelMs - b.speelMs)[0];
   if (fr) out.push(`<div class="award"><span>Snelste redtijd</span><b>${esc(fr.name)}</b><span>${fmtMs(fr.redMs)}</span></div>`);
-  if (fs) out.push(`<div class="award"><span>Snelste speeltijd</span><b>${esc(fs.name)}</b><span>${fmtMs(fs.speelMs)}</span></div>`);
+  if (fs) out.push(`<div class="award"><span>Snelste werktijd</span><b>${esc(fs.name)}</b><span>${fmtMs(fs.speelMs)}</span></div>`);
   return `<div class="awards">${out.join('')}</div>`;
 }
 
@@ -102,7 +102,7 @@ export function chartsHTML(c, radarTeam) {
     <section class="p" style="grid-column:1/-1"><h2><span>Totaalscore per post</span></h2>${stackChart(c.teams)}</section>
     <section class="p"><h2><span>Profiel per categorie</span><select data-radar style="width:auto">${c.teams.map((t) => `<option ${t.name === (radarTeam || c.teams[0].name) ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select></h2>
      <div class="legend"><span><i style="background:#38bdf8"></i>${esc(radarTeam || c.teams[0].name)}</span><span><i style="background:#fb923c"></i>Gemiddelde van alle posten</span></div>${radarChart(c, radarTeam)}</section>
-    <section class="p"><h2><span>Scores per categorie</span></h2>${heatmap(c)}<p class="hint">Gemiddelde score (${SC_MIN}–${SC_MAX}); lichter is hoger.</p></section>
+    <section class="p"><h2><span>Scores per categorie</span></h2>${heatmap(c)}<p class="hint">Gemiddelde punten per beoordelingspunt (V = 6, G = 10); lichter is hoger.</p></section>
     <section class="p"><h2><span>Sneller is beter?</span></h2>${scatter(c)}<p class="hint">Elke bol is een post; het cijfer is de eindplek.</p></section>
    </div>`;
 }

@@ -6,8 +6,9 @@ const QK = 'vt_obs_queue', SK = 'vt_obs_state';
 const read = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
 const write = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* geen opslag */ } };
 const STAFF = { coordinator: 'coördinator', baanleider: 'baanleider' };
+const mk = (id, p) => `${id}|${p}`;
 
-/* Scherm voor waarnemers, coördinator en baanleider. Scoren werkt ook zonder verbinding (wachtrij met tijdstempels). */
+/* Scherm voor waarnemers, coördinator en baanleider. Scoren (KO/O/V/G per persoon) werkt ook zonder verbinding. */
 export async function observerView(root) {
   const me = getObserver();
   if (!me) { go('/join', true); return; }
@@ -23,11 +24,11 @@ export async function observerView(root) {
     for (const it of queue) {
       if (it.team_id !== S.team.id) continue;
       if (S.mode === 'scoring') {
-        if (it.type === 'score') S.scores[it.criterion_id] = { value: it.value, note: it.note || '' };
+        if (it.type === 'score') S.scores[mk(it.criterion_id, it.person || 0)] = { value: it.value, note: it.note || '' };
         if (it.type === 'finish') S.finished = true;
       } else if (S.mode === 'baan' && it.type === 'score') {
         const r = baanRoles().find((x) => x.id === it.role_id);
-        if (r) r.scores[it.criterion_id] = { value: it.value, note: it.note || '' };
+        if (r) r.scores[mk(it.criterion_id, it.person || 0)] = { value: it.value, note: it.note || '' };
       }
     }
   };
@@ -60,7 +61,7 @@ export async function observerView(root) {
         const closed = rejected.filter((z) => ['closed', 'day_locked', 'finished', 'not_linked'].includes(z.x.reason));
         if (closed.length) toast(`${closed.length} wijziging(en) konden niet meer verwerkt worden: het beoordelingsvenster was al gesloten.`, 'bad');
         const other = rejected.filter((z) => !closed.includes(z));
-        if (other.length) toast(other[0].x.reason === 'note_missing' ? 'Afronden mislukt: vul eerst alle toelichtingen in.' : other[0].x.reason === 'incomplete' ? 'Afronden mislukt: nog niet alle criteria zijn beoordeeld.' : 'Een wijziging is geweigerd.', 'bad');
+        if (other.length) toast(other[0].x.reason === 'note_missing' ? 'Afronden mislukt: vul eerst alle toelichtingen in.' : other[0].x.reason === 'incomplete' ? 'Afronden mislukt: nog niet alle beoordelingspunten zijn beoordeeld.' : 'Een wijziging is geweigerd.', 'bad');
       }
       online = true;
       const s = await api('GET', '/observer/state', undefined, H);
@@ -76,13 +77,28 @@ export async function observerView(root) {
   const curRole = () => (S.mode === 'baan' ? baanRoles().find((r) => r.id === baanRole) || baanRoles()[0] : null);
   const curScores = () => (S.mode === 'baan' ? (curRole() ? curRole().scores : {}) : S.scores);
   const curCriteria = () => (S.mode === 'baan' ? (curRole() ? curRole().criteria : []) : S.criteria || []);
+  const curPersons = () => (S.mode === 'baan' ? (curRole() ? curRole().persons : ['']) : S.persons || ['']);
   const items = () => curCriteria().flatMap((c) => c.items.map((i) => ({ ...i, cat: c.name })));
-  const val = (id) => (curScores()[id] ? curScores()[id].value : null);
-  const needsNote = (id) => { const e = curScores()[id]; return !!(e && e.value && e.value <= S.settings.noteBelow); };
-  const noteOk = (id) => !needsNote(id) || !!(curScores()[id].note || '').trim();
+  const cellsOf = (it) => (it.kind === 'check' ? [0] : curPersons().map((_, p) => p));
+  const val = (id, p) => { const e = curScores()[mk(id, p)]; return e && e.value != null ? e.value : null; };
+  const isCheck = (it) => it.kind === 'check';
+  const needsNote = (it, p) => { const v = val(it.id, p); return !isCheck(it) && v != null && S.notePoints.includes(v); };
+  const noteOf = (it, p) => (curScores()[mk(it.id, p)] || {}).note || '';
+  const noteOk = (it, p) => !needsNote(it, p) || !!noteOf(it, p).trim();
+  // 'open' | 'part' | 'miss' | 'ok'
+  const itemState = (it) => {
+    const cs = cellsOf(it), filled = cs.filter((p) => val(it.id, p) != null).length;
+    if (!filled) return 'open';
+    if (cs.some((p) => val(it.id, p) != null && !noteOk(it, p))) return 'miss';
+    return filled === cs.length ? 'ok' : 'part';
+  };
   const stat = () => {
-    const it = items();
-    return { total: it.length, done: it.filter((i) => val(i.id)).length, miss: it.filter((i) => val(i.id) && !noteOk(i.id)).length };
+    let total = 0, done = 0, miss = 0, reqOpen = 0;
+    items().forEach((it) => cellsOf(it).forEach((p) => {
+      total++;
+      if (val(it.id, p) != null) { done++; if (!noteOk(it, p)) miss++; } else if (!it.comp) reqOpen++;
+    }));
+    return { total, done, miss, reqOpen };
   };
   const windowOpen = () => {
     if (!S.team || S.day.phase === 'locked') return false;
@@ -90,6 +106,8 @@ export async function observerView(root) {
     if (S.mode === 'baan') return inWindow;
     return S.mode === 'scoring' && !S.finished && inWindow;
   };
+  const lvl = (v) => S.levels.find((l) => l.points === v);
+  const lvlLabel = (it, v) => (isCheck(it) ? (v === 1 ? 'Ja' : 'Nee') : (lvl(v) || { short: v }).short);
 
   /* ---------- tekenen ---------- */
   const head = () => `<header class="top"><a class="brand" href="/obs" data-link><span class="logo"></span><span><b>${esc(S.day.title)}</b><small>${esc(S.observer.name)}${S.role ? ' · ' + esc(S.role.name) : ''}${S.observer.staff ? ' · ' + STAFF[S.observer.staff] : ''}</small></span></a>
@@ -163,72 +181,81 @@ export async function observerView(root) {
     return `${card}<section class="p" style="margin-top:14px"><h2><span>Beoordelingen aanpassen</span></h2>
       <p class="hint" style="margin-top:0">Je kunt de beoordelingen van alle functies van de lopende ploeg wijzigen, bijvoorbeeld als een waarnemer problemen heeft. Wijzigingen worden gelogd.</p>
       <div class="seg" style="width:100%">${S.baan.map((x) => `<button class="${x.id === r.id ? 'on' : ''}" data-brole="${x.id}">${esc(x.name)} <span class="mono">${x.done}/${x.total}</span></button>`).join('')}</div>
-      <div class="hint" style="margin:8px 0 0">${r.observer ? `<i class="dot ${r.observer.online ? '' : 'm'}" style="margin-right:6px"></i>${esc(r.observer.name)} · ${r.observer.online ? 'online' : 'offline'}` : '<span style="color:var(--bad)">Geen waarnemer gekoppeld aan deze functie</span>'}${r.finished ? ' · afgerond door waarnemer' : ''}</div></section>${list(windowOpen())}`;
+      <div class="hint" style="margin:8px 0 0">${r.observer ? `<i class="dot ${r.observer.online ? '' : 'm'}" style="margin-right:6px"></i>${esc(r.observer.name)} · ${r.observer.online ? 'online' : 'offline'}` : '<span style="color:var(--bad)">Geen waarnemer gekoppeld aan deze functie</span>'}${r.finished ? ' · afgerond door waarnemer' : ''}</div></section>${legend()}${list(windowOpen())}`;
   }
 
   /* ----- waarnemer ----- */
+  const legend = () => `<details class="p" style="margin-top:14px"><summary style="cursor:pointer;font-weight:600">Betekenis van KO, O, V en G</summary>
+    ${S.levels.map((l) => `<div class="row" style="margin-top:8px;flex-wrap:nowrap;align-items:flex-start"><span class="lvl lv-${l.code} on">${l.short}</span><div><b>${esc(l.label)}</b> <span class="mono">${l.points}</span><div class="hint">${esc(l.text)}</div></div></div>`).join('')}
+    <p class="hint">Toelichting is verplicht bij KO, O en G. Bij KO: stem eerst af met de teamleider om de noodzaak te toetsen en een domino-effect te voorkomen.</p></details>`;
+
   function scoring() {
-    const t = S.team, st = stat(), open = windowOpen();
+    const t = S.team, open = windowOpen();
     const its = items();
-    if (idx == null) { const f = its.findIndex((i) => !val(i.id)); idx = f < 0 ? its.length : f; }
+    if (idx == null) { const f = its.findIndex((i) => itemState(i) !== 'ok' && !(i.comp && itemState(i) === 'open')); idx = f < 0 ? its.length : f; }
     idx = Math.min(idx, its.length);
-    const dots = its.map((i, n) => `<button class="dotb ${!val(i.id) ? '' : noteOk(i.id) ? 'ok' : 'miss'} ${n === idx ? 'cur' : ''}" data-go="${n}" aria-label="Criterium ${n + 1}: ${esc(i.name)}"></button>`).join('');
+    const dots = its.map((i, n) => { const s = itemState(i); return `<button class="dotb ${s === 'ok' ? 'ok' : s === 'miss' ? 'miss' : s === 'part' ? 'part' : ''} ${n === idx ? 'cur' : ''}" data-go="${n}" aria-label="Punt ${n + 1}: ${esc(i.name)}"></button>`; }).join('');
     const banner = `<section class="p" style="margin-top:14px"><div class="row sp"><div><div class="biglabel">Nu aan de beurt</div><div class="nm" style="font-size:24px">${esc(t.name)}</div></div>
       <div class="center"><div class="biglabel" data-tlabel></div><div class="mono" style="font-size:30px;color:var(--cy)" data-obs-timer>--:--</div></div></div>
       ${S.finished ? '<div class="note" style="margin-top:10px">✓ Je beoordeling is afgerond en vergrendeld.</div>' : !open ? '<div class="warn" style="margin-top:10px">Het beoordelingsvenster is gesloten. Wijzigingen zijn niet meer mogelijk.</div>' : ''}
-      <div class="seg" style="margin-top:10px"><button class="${mode === 'card' ? 'on' : ''}" data-m="card">Één per scherm</button><button class="${mode === 'list' ? 'on' : ''}" data-m="list">Alles in lijst</button></div>
-      ${mode === 'card' ? `<div class="dots">${dots}<button class="dotb sum ${idx === its.length ? 'cur' : ''}" data-go="${its.length}" aria-label="Overzicht">Σ</button></div>` : ''}</section>`;
-    void st;
+      <div class="seg" style="margin-top:10px"><button class="${mode === 'card' ? 'on' : ''}" data-m="card">Eén per scherm</button><button class="${mode === 'list' ? 'on' : ''}" data-m="list">Alles in lijst</button></div>
+      ${mode === 'card' ? `<div class="dots">${dots}<button class="dotb sum ${idx === its.length ? 'cur' : ''}" data-go="${its.length}" aria-label="Overzicht">Σ</button></div>` : ''}</section>${legend()}`;
     if (mode === 'list') return banner + list(open);
     if (idx === its.length) return banner + summary(its, open);
     return banner + card(its[idx], open, its.length);
   }
 
-  const scaleBtns = (id, open, big) => {
-    const [lo, hi] = S.scale, v = val(id);
-    let h = '';
-    for (let n = hi; n >= lo; n--) {
-      h += big
-        ? `<button class="opt ${v === n ? 'on' : ''} ${n <= S.settings.noteBelow ? 'low' : ''}" data-sc="${id}" data-v="${n}" ${open ? '' : 'disabled'} aria-pressed="${v === n}"><b>${n}</b><span>${esc(S.labels[n] || '')}</span></button>`
-        : `<button class="opt ${v === n ? 'on' : ''} ${n <= S.settings.noteBelow ? 'low' : ''}" style="flex:1;min-width:0;min-height:48px;margin:0;justify-content:center;padding:0" data-sc="${id}" data-v="${n}" ${open ? '' : 'disabled'} aria-label="${n}, ${esc(S.labels[n] || '')}" aria-pressed="${v === n}"><b style="width:auto;font-size:18px">${n}</b></button>`;
-    }
-    return h;
+  /* Eén rij knoppen voor één persoon (KO/O/V/G of Ja/Nee). */
+  const levelBtns = (it, p, open, big) => {
+    const v = val(it.id, p);
+    const opts = isCheck(it) ? [{ points: 1, short: 'Ja', code: 'V', label: 'Gedaan' }, { points: 2, short: 'Nee', code: 'K', label: 'Niet gedaan' }] : S.levels;
+    return opts.map((l) => `<button class="lvl lv-${l.code} ${v === l.points ? 'on' : ''} ${big ? 'big' : ''}" data-sc="${it.id}" data-p="${p}" data-v="${l.points}" ${open ? '' : 'disabled'} aria-pressed="${v === l.points}" aria-label="${esc(l.label)}">${esc(l.short)}${big && !isCheck(it) ? `<small>${l.points}</small>` : ''}</button>`).join('');
   };
-  const noteBox = (id, open) => {
-    const e = curScores()[id];
-    if (!e || !e.value) return '';
-    const need = needsNote(id);
-    if (!need && !(e.note || '') && !e._open) return open ? `<button class="btn sm" data-addnote="${id}" style="margin-top:6px">+ opmerking</button>` : '';
-    return `<textarea data-note="${id}" class="${need && !(e.note || '').trim() ? 'bad' : ''}" rows="2" style="margin-top:6px" placeholder="${need ? 'Toelichting (verplicht bij ' + e.value + ')' : 'Opmerking (optioneel)'}" ${open ? '' : 'disabled'}>${esc(e.note || '')}</textarea>`;
+  const personLabel = (p) => { const l = curPersons()[p]; return curPersons().length > 1 ? l || `Persoon ${p + 1}` : ''; };
+  const noteBox = (it, p, open) => {
+    const e = curScores()[mk(it.id, p)];
+    if (!e || e.value == null || isCheck(it)) return '';
+    const need = needsNote(it, p);
+    if (!need && !(e.note || '') && !e._open) return open ? `<button class="btn sm" data-addnote="${it.id}" data-p="${p}" style="margin-top:6px">+ opmerking</button>` : '';
+    const lv = lvl(e.value);
+    return `${e.value === -15 ? '<div class="warn" style="margin:8px 0 0">KO: stem af met de teamleider om de noodzaak te toetsen en een domino-effect te voorkomen.</div>' : ''}<textarea data-note="${it.id}" data-p="${p}" class="${need && !(e.note || '').trim() ? 'bad' : ''}" rows="2" style="margin-top:6px" placeholder="${need ? `Toelichting (verplicht bij ${lv ? lv.short : ''})` : 'Opmerking (optioneel)'}" ${open ? '' : 'disabled'}>${esc(e.note || '')}</textarea>`;
   };
 
   function card(it, open, total) {
-    const id = it.id, v = val(id);
-    const blocked = needsNote(id) && !noteOk(id);
-    return `<section class="p" style="margin-top:14px"><div class="hint">${esc(it.cat)} · ${idx + 1} van ${total}</div><h2 style="font-size:22px;margin:4px 0 12px;letter-spacing:normal;text-transform:none;color:var(--ink)">${esc(it.name)}</h2>
-      ${scaleBtns(id, open, true)}${noteBox(id, open)}
-      <div class="row sp" style="margin-top:12px"><button class="btn" data-nav="-1" ${idx === 0 ? 'disabled' : ''}>← Vorige</button>
-       <button class="btn pri" data-nav="1" ${v && !blocked ? '' : 'disabled'}>${idx === total - 1 ? 'Overzicht →' : 'Volgende →'}</button></div></section>`;
+    const state = itemState(it), blocked = state === 'miss' || (state !== 'ok' && !it.comp);
+    const ps = cellsOf(it);
+    return `<section class="p" style="margin-top:14px"><div class="hint">${esc(it.cat)} · ${idx + 1} van ${total}${it.comp ? ' · compensatievraag' : ''}${isCheck(it) ? ' · controlevraag (geen punten)' : ''}</div>
+      <h2 style="font-size:20px;line-height:1.3;margin:6px 0 14px;letter-spacing:normal;text-transform:none;color:var(--ink)">${esc(it.name)}</h2>
+      ${ps.map((p) => `<div style="margin-bottom:14px">${personLabel(p) ? `<div class="biglabel" style="margin-bottom:6px">${esc(personLabel(p))}</div>` : ''}
+        <div class="lvls">${levelBtns(it, p, open, true)}</div>
+        ${val(it.id, p) != null && !isCheck(it) ? `<div class="hint" style="margin-top:4px"><b>${esc(lvl(val(it.id, p)).label)}</b> · ${esc(lvl(val(it.id, p)).text)}</div>` : ''}${noteBox(it, p, open)}</div>`).join('')}
+      ${it.comp ? '<p class="hint">Compensatievraag: laat je deze leeg omdat er niet is opgeruimd, dan krijgt de ploeg compensatiepunten.</p>' : ''}
+      <div class="row sp" style="margin-top:8px"><button class="btn" data-nav="-1" ${idx === 0 ? 'disabled' : ''}>← Vorige</button>
+       <button class="btn pri" data-nav="1" ${!blocked || (it.comp && state === 'open') ? '' : 'disabled'}>${state === 'open' && it.comp ? 'Overslaan →' : idx === total - 1 ? 'Overzicht →' : 'Volgende →'}</button></div></section>`;
   }
   function summary(its, open) {
-    const first = its.findIndex((i) => !val(i.id) || !noteOk(i.id));
-    return `<section class="p" style="margin-top:14px"><h2><span>Overzicht</span></h2><div class="scroll"><table><tbody>${its.map((i, n) => `<tr style="cursor:pointer" data-go="${n}"><td class="mono mut">${n + 1}</td><td>${esc(i.name)}<div class="hint">${esc(i.cat)}</div></td><td class="n mono"><b>${val(i.id) ?? '–'}</b></td><td>${!val(i.id) ? '⚠ open' : noteOk(i.id) ? '✓' : '⚠ toelichting'}</td></tr>`).join('')}</tbody></table></div>
-      ${first >= 0 && open ? `<button class="btn pri" style="margin-top:12px" data-go="${first}">Naar eerstvolgende open criterium</button>` : ''}
+    const first = its.findIndex((i) => { const s = itemState(i); return s !== 'ok' && !(i.comp && s === 'open'); });
+    return `<section class="p" style="margin-top:14px"><h2><span>Overzicht</span></h2><div class="scroll"><table><tbody>${its.map((i, n) => {
+      const s = itemState(i);
+      const vals = cellsOf(i).map((p) => { const v = val(i.id, p); return v == null ? '–' : lvlLabel(i, v); }).join(' · ');
+      return `<tr style="cursor:pointer" data-go="${n}"><td class="mono mut">${n + 1}</td><td>${esc(i.name)}<div class="hint">${esc(i.cat)}${i.comp ? ' · compensatie' : ''}</div></td><td class="n mono"><b>${vals}</b></td><td>${s === 'ok' ? '✓' : s === 'miss' ? '⚠ toelichting' : s === 'open' && i.comp ? 'compensatie' : '⚠ open'}</td></tr>`;
+    }).join('')}</tbody></table></div>
+      ${first >= 0 && open ? `<button class="btn pri" style="margin-top:12px" data-go="${first}">Naar eerstvolgend open punt</button>` : ''}
       <p class="hint">Tik op een regel om een score te wijzigen.</p></section>`;
   }
   function list(open) {
     return curCriteria().map((c) => `<section class="p" style="margin-top:14px"><h2><span>${esc(c.name)}</span></h2>${c.items.map((i) => {
-      const v = val(i.id);
-      return `<div style="padding:10px 0;border-top:1px solid var(--line2)"><div style="font-weight:600;margin-bottom:6px">${esc(i.name)}</div><div class="row" style="gap:4px;flex-wrap:nowrap">${scaleBtns(i.id, open, false)}</div>
-        <div class="hint" style="margin-top:4px">${v ? `<b>${v}</b> · ${esc(S.labels[v] || '')}` : 'nog niet beoordeeld'}</div>${noteBox(i.id, open)}</div>`;
+      const ps = cellsOf(i);
+      return `<div style="padding:10px 0;border-top:1px solid var(--line2)"><div style="font-weight:600;margin-bottom:8px;line-height:1.35">${esc(i.name)}${i.comp ? ' <span class="hint">(compensatie)</span>' : ''}</div>
+        ${ps.map((p) => `<div class="row" style="flex-wrap:nowrap;gap:8px;margin-bottom:6px">${personLabel(p) ? `<span class="mono" style="width:38px;color:var(--ink2)">${esc(personLabel(p))}</span>` : ''}<div class="lvls" style="flex:1">${levelBtns(i, p, open, false)}</div></div>${noteBox(i, p, open)}`).join('')}</div>`;
     }).join('')}</section>`).join('');
   }
 
   function footer() {
     const st = stat(), open = windowOpen();
-    const ok = open && st.done === st.total && st.miss === 0 && st.total > 0;
-    return `<div class="obsfoot"><div style="flex:1;min-width:0"><div class="row" style="flex-wrap:nowrap"><div class="bar" style="flex:1"><i class="${st.done === st.total ? 'ok' : ''}" style="width:${st.total ? st.done / st.total * 100 : 0}%"></i></div><span class="mono">${st.done}/${st.total}</span></div>
-      <div class="hint">${S.finished ? 'Afgerond' : !open ? 'Venster gesloten' : st.miss ? `${st.miss} toelichting(en) ontbreken` : st.done < st.total ? 'Nog niet alles beoordeeld' : 'Klaar om af te ronden'}</div></div>
+    const ok = open && st.reqOpen === 0 && st.miss === 0 && st.total > 0;
+    return `<div class="obsfoot"><div style="flex:1;min-width:0"><div class="row" style="flex-wrap:nowrap"><div class="bar" style="flex:1"><i class="${st.reqOpen === 0 ? 'ok' : ''}" style="width:${st.total ? st.done / st.total * 100 : 0}%"></i></div><span class="mono">${st.done}/${st.total}</span></div>
+      <div class="hint">${S.finished ? 'Afgerond' : !open ? 'Venster gesloten' : st.miss ? `${st.miss} toelichting(en) ontbreken` : st.reqOpen ? `Nog ${st.reqOpen} te beoordelen` : 'Klaar om af te ronden'}</div></div>
       ${S.finished ? '<span class="chip"><i class="dot"></i>Afgerond</span>' : `<button class="btn pri" data-finish ${ok ? '' : 'disabled'}>Afronden</button>`}</div>`;
   }
 
@@ -240,7 +267,7 @@ export async function observerView(root) {
     if (tm && t) {
       const lbl = $('[data-tlabel]', root);
       if (t.status === 'wrap' || (t.ended_at && now > t.ended_at)) { tm.textContent = fmtMs(Math.max(0, t.wrap_end - now)); lbl.textContent = 'afrondtijd'; if (now > t.wrap_end && windowOpen()) draw(); }
-      else { tm.textContent = fmtMs(now - t.started_at); lbl.textContent = 'speeltijd'; }
+      else { tm.textContent = fmtMs(now - t.started_at); lbl.textContent = 'werktijd'; }
     }
     const cd = $('[data-cdn]', root);
     if (cd && cd.dataset.cdn) {
@@ -253,9 +280,10 @@ export async function observerView(root) {
   }
 
   /* ---------- bediening ---------- */
-  const sendNote = debounce((id) => {
-    const e = curScores()[id];
-    if (e && e.value && windowOpen()) enqueue({ type: 'score', team_id: S.team.id, criterion_id: +id, value: e.value, note: e.note || '', ...(S.mode === 'baan' ? { role_id: curRole().id } : {}) });
+  const rolePart = () => (S.mode === 'baan' ? { role_id: curRole().id } : {});
+  const sendNote = debounce((id, p) => {
+    const e = curScores()[mk(id, p)];
+    if (e && e.value != null && windowOpen()) enqueue({ type: 'score', team_id: S.team.id, criterion_id: +id, person: +p, value: e.value, note: e.note || '', ...rolePart() });
   }, 700);
   const baanAct = async (id, action) => { await api('POST', `/observer/team/${id}/action`, { action }, H); await load(); };
 
@@ -275,17 +303,19 @@ export async function observerView(root) {
       if (d.brole) { baanRole = +d.brole; draw(); return; }
       if (d.sc) {
         if (!windowOpen()) return;
-        const id = +d.sc, v = +d.v, sc = curScores(), cur = sc[id] || { note: '' };
-        sc[id] = { value: v, note: cur.note || '' };
-        enqueue({ type: 'score', team_id: S.team.id, criterion_id: id, value: v, note: cur.note || '', ...(S.mode === 'baan' ? { role_id: curRole().id } : {}) });
+        const id = +d.sc, p = +d.p, v = +d.v, sc = curScores(), key = mk(id, p), cur = sc[key] || { note: '' };
+        const it = items().find((x) => x.id === id);
+        sc[key] = { value: v, note: cur.note || '' };
+        enqueue({ type: 'score', team_id: S.team.id, criterion_id: id, person: p, value: v, note: cur.note || '', ...rolePart() });
         try { navigator.vibrate && navigator.vibrate(15); } catch { /* niet ondersteund */ }
         draw();
-        if (S.mode === 'scoring' && mode === 'card' && v > S.settings.noteBelow) { const at = idx; setTimeout(() => { if (idx === at && !typing(root)) { idx = at + 1; draw(); scrollTo(0, 0); } }, 320); }
+        // Eén per scherm: ga door zodra alle personen beoordeeld zijn en er geen toelichting nodig is (bijvoorbeeld bij V).
+        if (S.mode === 'scoring' && mode === 'card' && it && itemState(it) === 'ok') { const at = idx; setTimeout(() => { if (idx === at && !typing(root)) { idx = at + 1; draw(); scrollTo(0, 0); } }, 380); }
         return;
       }
-      if (d.addnote) { curScores()[+d.addnote]._open = true; draw(); const ta = $(`[data-note="${d.addnote}"]`, root); if (ta) ta.focus(); return; }
+      if (d.addnote) { const e2 = curScores()[mk(+d.addnote, +d.p)]; if (e2) e2._open = true; draw(); const ta = $(`[data-note="${d.addnote}"][data-p="${d.p}"]`, root); if (ta) ta.focus(); return; }
       if (d.finish !== undefined) {
-        if (!(await confirmBox('Beoordeling afronden', 'Na afronden kun je je scores niet meer wijzigen.', 'Afronden'))) return;
+        if (!(await confirmBox('Beoordeling afronden', 'Na afronden kun je je scores niet meer wijzigen. Compensatievragen die je leeg liet, krijgen compensatiepunten.', 'Afronden'))) return;
         S.finished = true; enqueue({ type: 'finish', team_id: S.team.id }); draw(); return;
       }
       if (d.mark) {
@@ -297,7 +327,7 @@ export async function observerView(root) {
           const warn = d.aanwezig === '0' ? ' Let op: deze ploeg is nog niet als aanwezig gemarkeerd.' : '';
           if (!(await confirmBox('Start inzet', `De klok loopt direct en de beoordeling opent voor alle waarnemers.${warn}`, 'Start inzet'))) return;
         }
-        if (a === 'end' && !(await confirmBox('Einde inzet', `De speeltijd stopt nu en de waarnemers krijgen ${S.settings.wrapMin} minuten om af te ronden.`, 'Einde inzet', true))) return;
+        if (a === 'end' && !(await confirmBox('Einde inzet', `De werktijd stopt nu en de waarnemers krijgen ${S.settings.wrapMin} minuten om af te ronden.`, 'Einde inzet', true))) return;
         if (a === 'unrescue' && !(await confirmBox('Ongedaan maken', 'De laatste bevrijding wordt teruggedraaid.', 'Ongedaan maken'))) return;
         await baanAct(d.tid, a);
         try { navigator.vibrate && navigator.vibrate(30); } catch { /* niet ondersteund */ }
@@ -308,13 +338,15 @@ export async function observerView(root) {
   root.addEventListener('input', (e) => {
     const ta = e.target.closest('[data-note]');
     if (!ta) return;
-    const id = +ta.dataset.note, sc = curScores();
-    if (!sc[id]) return;
-    sc[id].note = ta.value;
-    ta.classList.toggle('bad', needsNote(id) && !ta.value.trim());
-    sendNote(id);
+    const id = +ta.dataset.note, p = +ta.dataset.p, sc = curScores(), key = mk(id, p);
+    if (!sc[key]) return;
+    sc[key].note = ta.value;
+    const it = items().find((x) => x.id === id);
+    ta.classList.toggle('bad', !!it && needsNote(it, p) && !ta.value.trim());
+    sendNote(id, p);
     if (S.mode === 'scoring') { const f = $('.obsfoot', root); if (f) f.outerHTML = footer(); }
-    const nb = root.querySelector('[data-nav="1"]'); if (nb) nb.disabled = !(val(id) && noteOk(id));
+    const nb = root.querySelector('[data-nav="1"]');
+    if (nb && it && mode === 'card') nb.disabled = !(itemState(it) === 'ok' || (it.comp && itemState(it) === 'open'));
   });
 
   /* ---------- realtime ---------- */

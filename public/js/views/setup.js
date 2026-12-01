@@ -1,27 +1,30 @@
 import { $, $$, api, ask, confirmBox, esc, fail, toast } from '../lib.js';
 import { go, header, requireLogin, wireLogout } from '../router.js';
 
-/* Beheer van één wedstrijddag: algemeen, ploegen, juryleden, criteria en toegang voor waarnemers. */
+/* Beheer van één wedstrijddag: algemeen, ploegen, juryleden, beoordeling (welke punten) en toegang voor waarnemers. */
 export async function setupView(root, [dayId]) {
   const me = await requireLogin();
   if (!me) return;
   if (me.role !== 'admin') { go(`/day/${dayId}`, true); return; }
   let cfg = await api('GET', `/days/${dayId}/config`);
   let tab = sessionStorage.getItem('vt_setup_tab') || 'algemeen';
+  const open = new Set(JSON.parse(sessionStorage.getItem('vt_setup_open') || '[]'));
   const started = () => cfg.teams.some((t) => t.started);
   const reload = async () => { cfg = await api('GET', `/days/${dayId}/config`); draw(); };
   const act = (fn) => async (...a) => { try { await fn(...a); } catch (e) { fail(e); } };
 
-  const tabs = [['algemeen', 'Algemeen'], ['ploegen', 'Ploegen'], ['jury', 'Juryleden'], ['criteria', 'Criteria'], ['toegang', 'Toegang']];
+  const tabs = [['algemeen', 'Algemeen'], ['ploegen', 'Ploegen'], ['jury', 'Juryleden'], ['criteria', 'Beoordeling'], ['toegang', 'Toegang']];
 
   function draw() {
+    const y = scrollY;
     const body = { algemeen, ploegen, jury, criteria, toegang }[tab]();
     root.innerHTML = `${header(me, `<a class="btn sm pri" href="/day/${dayId}" data-link>Naar de console</a>`)}
-     <div style="max-width:1000px;margin:0 auto"><h1 style="font-size:22px;margin:0 0 4px">${esc(cfg.day.title)}</h1><p class="hint" style="margin-top:0">${esc(cfg.day.date || '')} ${esc(cfg.day.place || '')}</p>
+     <div style="max-width:1100px;margin:0 auto"><h1 style="font-size:22px;margin:0 0 4px">${esc(cfg.day.title)}</h1><p class="hint" style="margin-top:0">${esc(cfg.day.date || '')} ${esc(cfg.day.place || '')}</p>
      <nav class="tabs">${tabs.map(([k, l]) => `<button class="${k === tab ? 'on' : ''}" data-tab="${k}">${l}</button>`).join('')}</nav>${body}</div>`;
     wireLogout(root);
-    $$('[data-tab]', root).forEach((b) => (b.onclick = () => { tab = b.dataset.tab; sessionStorage.setItem('vt_setup_tab', tab); draw(); }));
+    $$('[data-tab]', root).forEach((b) => (b.onclick = () => { tab = b.dataset.tab; sessionStorage.setItem('vt_setup_tab', tab); draw(); scrollTo(0, 0); }));
     wire[tab] && wire[tab]();
+    scrollTo(0, y);
   }
 
   /* ----- algemeen ----- */
@@ -30,16 +33,18 @@ export async function setupView(root, [dayId]) {
     return `<section class="p"><h2><span>Wedstrijddag</span></h2><form id="gf"><div class="fg">
       <label class="f">Naam<input name="title" value="${esc(cfg.day.title)}" required></label><label class="f">Datum<input name="date" type="date" value="${esc(cfg.day.date || '')}"></label>
       <label class="f">Organiserende post<input name="place" value="${esc(cfg.day.place || '')}"></label><label class="f">Wisselbeker<input name="trophy" value="${esc(cfg.day.trophy || '')}"></label></div>
-      <h3>Tijd en bonuspunten</h3><div class="fg">
-      <label class="f">Maximale speeltijd (min)<input name="maxSpeelMin" type="number" min="1" step="0.5" value="${s.maxSpeelMin}"></label>
-      <label class="f">Maximale redtijd (min)<input name="maxRedMin" type="number" min="1" step="0.5" value="${s.maxRedMin}"></label>
-      <label class="f">Punten per resterende minuut<input name="bonusPerMin" type="number" min="0" step="0.5" value="${s.bonusPerMin}"></label>
-      <label class="f">Afronding resterende tijd<select name="rounding"><option value="floor" ${s.rounding === 'floor' ? 'selected' : ''}>Hele minuten (naar beneden)</option><option value="round" ${s.rounding === 'round' ? 'selected' : ''}>Hele minuten (afronden)</option><option value="exact" ${s.rounding === 'exact' ? 'selected' : ''}>Exact (2 decimalen)</option></select></label>
+      <h3>Wedstrijdregels</h3><div class="fg">
       <label class="f">Aantal slachtoffers<input name="victims" type="number" min="1" max="10" value="${s.victims || 1}" ${started() ? 'disabled' : ''}></label>
+      <label class="f">Maximale werktijd (min)<input name="maxSpeelMin" type="number" min="1" step="0.5" value="${s.maxSpeelMin}"></label>
       <label class="f">Afrondtijd waarnemers (min)<input name="wrapMin" type="number" min="0" max="60" value="${s.wrapMin}"></label>
-      <label class="f">Toelichting verplicht bij score t/m<input name="noteBelow" type="number" min="0" max="10" value="${s.noteBelow}"></label></div>
-      <p class="hint">Meerdere slachtoffers: de redtijd wordt <b>per slachtoffer</b> vastgelegd en elk slachtoffer levert een eigen bonus op (resterende minuten van de maximale redtijd). Het aantal staat vast zodra de eerste inzet start. Bonus = resterende minuten × punten per minuut, nooit lager dan 0. Bij gelijke stand wint de minste speeltijd. Een volgende inzet kan pas starten als de afrondtijd van de vorige voorbij is.</p>
-      <button class="btn pri">Opslaan</button></form></section>
+      <label class="f">Compensatiepunten per niet-beoordeelde compensatievraag<input name="compPoints" type="number" min="0" max="50" value="${s.compPoints}"></label></div>
+      <p class="hint">Scores: KO −15 · O 3 · V 6 (norm) · G 10. Toelichting is verplicht bij KO, O en G. Redtijd en bonus worden <b>per slachtoffer</b> bepaald; het aantal slachtoffers staat vast zodra de eerste inzet start. Een volgende inzet kan pas starten als de afrondtijd van de vorige voorbij is. Bij gelijke stand wint de minste werktijd.</p>
+      <h3>Bonificatietabellen (rekenmodel ABWC)</h3>
+      <div class="grid"><div class="c6"><label class="f">Bonificatie technisch totaal<textarea name="techTable" rows="10" spellcheck="false" style="font:13px var(--mono)">${esc(s.techTable)}</textarea></label>
+        <p class="hint">Eén klasse per regel: <span class="mono">van-tot=punten</span>. Onder de eerste klasse volgt geen bonificatie; boven de laatste klasse 20% van de bovengrens (per 25 punten).</p><button type="button" class="btn sm" data-reset="techTable">Standaard herstellen</button></div>
+       <div class="c6"><label class="f">Bonificatie redtijd (per slachtoffer, in minuten)<textarea name="redTable" rows="10" spellcheck="false" style="font:13px var(--mono)">${esc(s.redTable)}</textarea></label>
+        <p class="hint">Bijvoorbeeld <span class="mono">1,01-2,00=118</span>. Een slachtoffer dat niet gered wordt, levert niets op.</p><button type="button" class="btn sm" data-reset="redTable">Standaard herstellen</button></div></div>
+      <div style="margin-top:14px"><button class="btn pri">Opslaan</button></div></form></section>
      <section class="p" style="margin-top:14px"><h2><span>Gevaarlijke zone</span></h2><button class="btn dng" id="del">Wedstrijddag verwijderen</button><p class="hint">Verwijdert ook alle ploegen, scores en aanmeldingen. Dit kan niet ongedaan gemaakt worden.</p></section>`;
   };
 
@@ -60,17 +65,46 @@ export async function setupView(root, [dayId]) {
      <label class="f">Wachtwoord (min. 8 tekens)<input name="password" type="text" autocomplete="off"></label><div style="align-self:end"><button class="btn pri">Toevoegen</button></div></form>
     <p class="hint">Heeft iemand al een account (van een andere wedstrijddag), laat het wachtwoord dan leeg. Juryleden kunnen tegelijk in de console werken.</p></section>`;
 
-  /* ----- criteria ----- */
-  const criteria = () => `${started() ? '<div class="warn">De wedstrijd is begonnen: de opzet van functies en criteria is vergrendeld. Je kunt namen nog wel aanpassen.</div>' : ''}
-    <section class="p"><h2><span>Functies (partijen)</span></h2>${cfg.roles.map((r) => `<div class="row" style="margin-bottom:6px"><input data-role="${r.id}" value="${esc(r.name)}" style="max-width:300px" aria-label="Functie"><button class="btn sm dng" data-delrole="${r.id}" ${started() ? 'disabled' : ''}>✕</button></div>`).join('')}
-     <button class="btn sm" id="addrole" ${started() ? 'disabled' : ''}>+ functie</button><p class="hint">Elke functie krijgt één eigen waarnemer. Het ploegtotaal is de som van alle functies.</p></section>
-    <section class="p" style="margin-top:14px"><h2><span>Beoordelingscriteria</span></h2>
-    <p class="hint" style="margin-top:0">Vink aan voor welke functies een criterium geldt. Scores lopen van 4 t/m 10.</p>
-    <div class="scroll"><table class="matrix"><thead><tr><th>Criterium</th>${cfg.roles.map((r) => `<th class="c">${esc(r.name)}</th>`).join('')}<th></th></tr></thead><tbody>
-    ${cfg.categories.map((c) => `<tr class="cat"><td colspan="${cfg.roles.length + 2}"><div class="row"><input data-cat="${c.id}" data-f="name" value="${esc(c.name)}" style="flex:2;min-width:180px" aria-label="Categorie"><input data-cat="${c.id}" data-f="short" value="${esc(c.short || '')}" placeholder="korte naam" style="flex:1;min-width:110px" aria-label="Korte naam"><button class="btn sm dng" data-delcat="${c.id}" ${started() ? 'disabled' : ''}>Categorie verwijderen</button></div></td></tr>` +
-      c.items.map((i) => `<tr><td><input data-crit="${i.id}" value="${esc(i.name)}" aria-label="Criterium"></td>${cfg.roles.map((r) => `<td class="c"><input type="checkbox" data-cr="${i.id}:${r.id}" ${i.roles.includes(r.id) ? 'checked' : ''} ${started() ? 'disabled' : ''} aria-label="${esc(i.name)} voor ${esc(r.name)}"></td>`).join('')}<td><button class="btn sm dng" data-delcrit="${i.id}" ${started() ? 'disabled' : ''}>✕</button></td></tr>`).join('') +
-      `<tr><td colspan="${cfg.roles.length + 2}"><button class="btn sm" data-addcrit="${c.id}" ${started() ? 'disabled' : ''}>+ criterium</button></td></tr>`).join('')}
-    </tbody></table></div><div style="margin-top:12px"><button class="btn sm" id="addcat" ${started() ? 'disabled' : ''}>+ categorie</button></div></section>`;
+  /* ----- beoordeling: welke punten worden beoordeeld ----- */
+  const lock = () => (started() ? 'disabled' : '');
+  const catCount = (c) => ({ on: c.items.filter((i) => i.active).length, all: c.items.length });
+  const scoredCells = () => {
+    // aantal te beoordelen cellen per functie (zonder controlelijsten), voor een indruk van de omvang
+    const out = {};
+    cfg.categories.filter((c) => c.active).forEach((c) => c.items.filter((i) => i.active && i.kind !== 'check').forEach((i) => i.roles.forEach((rid) => {
+      const r = cfg.roles.find((x) => x.id === rid); if (r) out[rid] = (out[rid] || 0) + r.persons.length;
+    })));
+    return out;
+  };
+  const chips = [['Kerntaak brand', 'Kerntaak 1: Brand'], ['Kerntaak THV', 'Kerntaak 2: Technische hulpverlening'], ['Kerntaak gevaarlijke stoffen', 'Kerntaak 3: Gevaarlijke stoffen'], ['Meldkamer', 'Controlelijst meldkamer']];
+  const criteria = () => {
+    const cells = scoredCells();
+    const totalCells = Object.values(cells).reduce((a, b) => a + b, 0);
+    return `${started() ? '<div class="warn">De wedstrijd is begonnen: welke punten beoordeeld worden en de opzet van functies is vergrendeld. Omschrijvingen kun je nog wel aanpassen.</div>' : ''}
+    <section class="p"><h2><span>Scenario: welke onderdelen worden beoordeeld?</span><span class="mono mut">${totalCells} te beoordelen cellen (zonder controlelijst)</span></h2>
+     <p class="hint" style="margin-top:0">Kies de kerntaken die bij het scenario passen. Alles wat uitstaat verdwijnt voor alle functies, zodat je de wedstrijd kunt versimpelen.</p>
+     <div class="row">${chips.map(([short, label]) => { const c = cfg.categories.find((x) => x.short === short); return c ? `<label class="sw ${c.active ? 'on' : ''}" data-chip="${c.id}" tabindex="0" role="switch" aria-checked="${c.active}"><i></i>${esc(label)}</label>` : ''; }).join('')}</div>
+     <div class="row" style="margin-top:12px">${cfg.roles.map((r) => `<span class="chip">${esc(r.name)}: <b class="mono">${cells[r.id] || 0}</b></span>`).join('')}</div></section>
+    <section class="p" style="margin-top:14px"><h2><span>Functies en personen</span></h2>
+     <p class="hint" style="margin-top:0">Elke functie heeft één waarnemer. Per persoon geeft die waarnemer een eigen score (bijvoorbeeld aanvalsploeg 111 en 112).</p>
+     ${cfg.roles.map((r) => `<div class="row" style="margin-bottom:6px"><input data-role="${r.id}" data-f="name" value="${esc(r.name)}" style="max-width:280px" aria-label="Functie"><input data-role="${r.id}" data-f="persons" value="${esc(r.persons.join(', '))}" placeholder="personen, gescheiden door komma's" style="max-width:260px" aria-label="Personen"><button class="btn sm dng" data-delrole="${r.id}" ${lock()}>✕</button></div>`).join('')}
+     <button class="btn sm" id="addrole" ${lock()}>+ functie</button></section>
+    <section class="p" style="margin-top:14px"><h2><span>Beoordelingspunten</span><span class="mono mut">${cfg.categories.reduce((n, c) => n + catCount(c).on, 0)} actief van ${cfg.categories.reduce((n, c) => n + c.items.length, 0)}</span></h2>
+     <p class="hint" style="margin-top:0">Per categorie en per punt aan- of uitzetten. <b>Comp</b> = compensatievraag (blijft de vraag leeg, dan krijgt de ploeg compensatiepunten). <b>Controle</b> = ja/nee-vraag zonder punten.</p>
+     ${cfg.categories.map((c) => {
+       const n = catCount(c);
+       return `<details class="catbox" data-cat-open="${c.id}" ${open.has(c.id) ? 'open' : ''} style="margin-bottom:8px"><summary style="cursor:pointer;display:flex;gap:10px;align-items:center;padding:8px 0;border-top:1px solid var(--line2)">
+        <input type="checkbox" data-cat-active="${c.id}" ${c.active ? 'checked' : ''} ${lock()} aria-label="${esc(c.name)} meetellen" onclick="event.stopPropagation()"><b>${esc(c.name)}</b><span class="hint">${n.on}/${n.all} actief</span></summary>
+        <div style="margin:6px 0 10px 28px"><div class="row" style="margin-bottom:8px"><input data-cat="${c.id}" data-f="name" value="${esc(c.name)}" style="flex:2;min-width:200px" aria-label="Categorie"><input data-cat="${c.id}" data-f="short" value="${esc(c.short || '')}" placeholder="korte naam" style="flex:1;min-width:120px" aria-label="Korte naam"><button class="btn sm dng" data-delcat="${c.id}" ${lock()}>Categorie verwijderen</button></div>
+        <div class="scroll"><table class="matrix"><thead><tr><th></th><th>Beoordelingspunt</th>${cfg.roles.map((r) => `<th class="c" title="${esc(r.name)}">${esc(r.name.slice(0, 4))}</th>`).join('')}<th class="c">Comp</th><th class="c">Controle</th><th></th></tr></thead><tbody>
+        ${c.items.map((i) => `<tr><td><input type="checkbox" data-crit-active="${i.id}" ${i.active ? 'checked' : ''} ${lock()} aria-label="Meetellen"></td><td><input data-crit="${i.id}" value="${esc(i.name)}" aria-label="Omschrijving"></td>
+          ${cfg.roles.map((r) => `<td class="c"><input type="checkbox" data-cr="${i.id}:${r.id}" ${i.roles.includes(r.id) ? 'checked' : ''} ${lock()} aria-label="${esc(i.name.slice(0, 40))} voor ${esc(r.name)}"></td>`).join('')}
+          <td class="c"><input type="checkbox" data-crit-comp="${i.id}" ${i.comp ? 'checked' : ''} ${lock()} aria-label="Compensatievraag"></td><td class="c"><input type="checkbox" data-crit-check="${i.id}" ${i.kind === 'check' ? 'checked' : ''} ${lock()} aria-label="Controlevraag"></td>
+          <td><button class="btn sm dng" data-delcrit="${i.id}" ${lock()}>✕</button></td></tr>`).join('')}
+        </tbody></table></div><button class="btn sm" data-addcrit="${c.id}" ${lock()} style="margin-top:8px">+ beoordelingspunt</button></div></details>`;
+     }).join('')}
+     <div style="margin-top:12px"><button class="btn sm" id="addcat" ${lock()}>+ categorie</button></div></section>`;
+  };
 
   /* ----- toegang ----- */
   const toegang = () => `<div class="grid"><section class="p c6"><h2><span>Waarnemers aanmelden</span></h2>
@@ -84,13 +118,15 @@ export async function setupView(root, [dayId]) {
      <div class="row"><a class="btn sm pri" href="${esc(cfg.displayUrl)}" target="_blank" rel="noopener">Openen</a><button class="btn sm" id="cpd">Link kopiëren</button><button class="btn sm dng" id="rgd">Nieuwe link</button></div></section></div>`;
 
   /* ----- koppelingen per tab ----- */
+  const patchThen = (url, body) => act(async () => { await api('PATCH', url, body); await reload(); });
   const wire = {
     algemeen() {
+      $$('[data-reset]', root).forEach((b) => (b.onclick = () => { $(`[name="${b.dataset.reset}"]`, root).value = cfg.defaults[b.dataset.reset]; }));
       $('#gf', root).onsubmit = act(async (e) => {
         e.preventDefault();
         const f = Object.fromEntries(new FormData(e.target));
         await api('PATCH', `/days/${dayId}`, { title: f.title, date: f.date, place: f.place, trophy: f.trophy,
-          settings: { maxSpeelMin: f.maxSpeelMin, maxRedMin: f.maxRedMin, bonusPerMin: f.bonusPerMin, rounding: f.rounding, wrapMin: f.wrapMin, noteBelow: f.noteBelow, victims: f.victims } });
+          settings: { maxSpeelMin: f.maxSpeelMin, wrapMin: f.wrapMin, compPoints: f.compPoints, victims: f.victims, techTable: f.techTable, redTable: f.redTable } });
         toast('Opgeslagen', 'ok'); await reload();
       });
       $('#del', root).onclick = act(async () => {
@@ -130,10 +166,17 @@ export async function setupView(root, [dayId]) {
       })));
     },
     criteria() {
-      const patch = (url, body) => act(async () => { await api('PATCH', url, body); });
-      $$('[data-role]', root).forEach((i) => (i.onchange = act(async () => { await api('PATCH', `/roles/${i.dataset.role}`, { name: i.value }); await reload(); })));
+      const keepOpen = () => sessionStorage.setItem('vt_setup_open', JSON.stringify([...open]));
+      $$('[data-cat-open]', root).forEach((d) => d.addEventListener('toggle', () => { d.open ? open.add(+d.dataset.catOpen) : open.delete(+d.dataset.catOpen); keepOpen(); }));
+      const toggleChip = act(async (el) => { await api('PATCH', `/categories/${el.dataset.chip}`, { active: !el.classList.contains('on') }); await reload(); });
+      $$('[data-chip]', root).forEach((el) => { el.onclick = () => toggleChip(el); el.onkeydown = (e) => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); toggleChip(el); } }; });
+      $$('[data-role]', root).forEach((i) => (i.onchange = act(async () => { await api('PATCH', `/roles/${i.dataset.role}`, { [i.dataset.f]: i.value }); await reload(); })));
       $$('[data-cat]', root).forEach((i) => (i.onchange = act(async () => { await api('PATCH', `/categories/${i.dataset.cat}`, { [i.dataset.f]: i.value }); await reload(); })));
+      $$('[data-cat-active]', root).forEach((i) => (i.onchange = patchThen(`/categories/${i.dataset.catActive}`, { active: i.checked }).bind(null)));
       $$('[data-crit]', root).forEach((i) => (i.onchange = act(async () => { await api('PATCH', `/criteria/${i.dataset.crit}`, { name: i.value }); await reload(); })));
+      $$('[data-crit-active]', root).forEach((i) => (i.onchange = act(async () => { await api('PATCH', `/criteria/${i.dataset.critActive}`, { active: i.checked }); await reload(); })));
+      $$('[data-crit-comp]', root).forEach((i) => (i.onchange = act(async () => { await api('PATCH', `/criteria/${i.dataset.critComp}`, { comp: i.checked }); await reload(); })));
+      $$('[data-crit-check]', root).forEach((i) => (i.onchange = act(async () => { await api('PATCH', `/criteria/${i.dataset.critCheck}`, { kind: i.checked ? 'check' : 'score' }); await reload(); })));
       $$('[data-cr]', root).forEach((i) => (i.onchange = act(async () => {
         const [cid] = i.dataset.cr.split(':');
         const roles = $$(`[data-cr^="${cid}:"]`, root).filter((x) => x.checked).map((x) => +x.dataset.cr.split(':')[1]);
@@ -145,21 +188,21 @@ export async function setupView(root, [dayId]) {
       });
       $$('[data-delrole]', root).forEach((b) => (b.onclick = () => del('/roles', 'Functie')(b.dataset.delrole)));
       $$('[data-delcat]', root).forEach((b) => (b.onclick = () => del('/categories', 'Categorie')(b.dataset.delcat)));
-      $$('[data-delcrit]', root).forEach((b) => (b.onclick = () => del('/criteria', 'Criterium')(b.dataset.delcrit)));
+      $$('[data-delcrit]', root).forEach((b) => (b.onclick = () => del('/criteria', 'Beoordelingspunt')(b.dataset.delcrit)));
       $$('[data-addcrit]', root).forEach((b) => (b.onclick = act(async () => {
-        const v = await ask({ title: 'Nieuw criterium', fields: [{ name: 'name', label: 'Omschrijving', required: true }] });
+        const v = await ask({ title: 'Nieuw beoordelingspunt', fields: [{ name: 'name', label: 'Omschrijving', type: 'textarea', required: true }] });
         if (!v) return;
-        await api('POST', `/categories/${b.dataset.addcrit}/criteria`, { name: v.name, roles: cfg.roles.map((r) => r.id) }); await reload();
+        open.add(+b.dataset.addcrit); keepOpen();
+        await api('POST', `/categories/${b.dataset.addcrit}/criteria`, { name: v.name, roles: [] }); await reload();
       })));
       $('#addrole', root).onclick = act(async () => {
-        const v = await ask({ title: 'Nieuwe functie', fields: [{ name: 'name', label: 'Naam', required: true }] });
-        if (!v) return; await api('POST', `/days/${dayId}/roles`, { name: v.name }); await reload();
+        const v = await ask({ title: 'Nieuwe functie', fields: [{ name: 'name', label: 'Naam', required: true }, { name: 'persons', label: "Personen (gescheiden door komma's, bijvoorbeeld 111, 112)" }] });
+        if (!v) return; await api('POST', `/days/${dayId}/roles`, { name: v.name, persons: v.persons }); await reload();
       });
       $('#addcat', root).onclick = act(async () => {
         const v = await ask({ title: 'Nieuwe categorie', fields: [{ name: 'name', label: 'Naam', required: true }, { name: 'short', label: 'Korte naam (voor grafieken)' }] });
         if (!v) return; await api('POST', `/days/${dayId}/categories`, v); await reload();
       });
-      void patch;
     },
     toegang() {
       const copy = (txt) => navigator.clipboard.writeText(txt).then(() => toast('Gekopieerd', 'ok'), () => toast(txt));

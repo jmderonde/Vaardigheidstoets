@@ -13,16 +13,20 @@ Webapp voor het digitaal beoordelen van brandweer-vaardigheidstoetsen. Een organ
 | **Baanleider** | als waarnemer, gekoppeld door de jury | Staat op de locatie van het incident: markeert *ploeg klaar*, bedient **start inzet**, **slachtoffer bevrijd** en **einde inzet**, en kan de beoordelingen van alle functies van de lopende ploeg aanpassen (wordt gelogd) |
 | **Groot scherm** | geheime link, geen login | Live status, planning, tussenstand en prijsuitreiking voor in de zaal |
 
-## Spelregels in de app
+## Spelregels in de app (ABWC-model)
 
-- Scores lopen van 4 t/m 10; bij een 4 of 5 is een toelichting verplicht. Alle criteria tellen even zwaar; het ploegtotaal is de som van alle functies.
-- Bonus: 1 punt (instelbaar) per resterende minuut speeltijd en per resterende minuut redtijd. Bij gelijke stand wint de minste speeltijd.
-- Beoordelen kan alleen terwijl de inzet loopt, plus een afrondtijd (standaard 5 minuten) na het einde. De server dwingt dit af, ook voor de offline wachtrij (op basis van het tijdstip van invoer).
-- Een volgende inzet kan pas starten als de afrondtijd van de vorige voorbij is.
-- Meerdere slachtoffers: stel het aantal in bij Algemeen. De redtijd wordt per slachtoffer vastgelegd en elk slachtoffer levert een eigen bonus op (resterende minuten van de maximale redtijd); een slachtoffer dat niet gered wordt, levert niets op. Het aantal staat vast zodra de eerste inzet start.
+- **Beoordeling per punt:** KO (kardinaal onvoldoende) −15 · O (onvoldoende) 3 · V (voldoende, de norm) 6 · G (goed) 10. Toelichting is verplicht bij KO, O en G. Bij KO moet worden afgestemd met de teamleider.
+- **Per persoon:** een functie kan meerdere personen hebben (standaard Bevelvoerder, Aanvalsploeg 111/112, Waterploeg 113/114 en Chauffeur-voertuigbedienaar 119). De waarnemer van die functie scoort elke persoon apart.
+- **Punten kiezen:** de standaardlijst is de ABWC-waarnemingslijst klasse 112. Bij *Beoordeling* kies je per wedstrijddag welke onderdelen meetellen (kerntaak brand, technische hulpverlening, gevaarlijke stoffen, controlelijst meldkamer) en kun je categorieën en losse punten aan- of uitzetten, om de wedstrijd te versimpelen. Dit staat vast zodra de eerste inzet start.
+- **Eindscore (verzamelstaat):** technisch totaal + bonificatie technisch totaal + compensatie niet opgeruimd materiaal + bonificatie redtijd(en). De tabellen voor de bonificaties staan standaard volgens het ABWC-rekenmodel en zijn per wedstrijddag aan te passen.
+- **Compensatievragen:** een compensatievraag die niet beoordeeld wordt (niet opgeruimd) levert standaard 3 punten op, pas zodra de beoordeling is afgerond.
+- **Controlevragen** (bijvoorbeeld "incident meester" en de meldkamerlijst) hebben ja/nee-antwoorden en geven geen punten.
+- **Redtijd per slachtoffer:** elke redding heeft een eigen tijd en bonificatie; het aantal slachtoffers stel je in bij Algemeen. Bij gelijke stand wint de minste werktijd.
+- Beoordelen kan alleen terwijl de inzet loopt, plus een afrondtijd (standaard 5 minuten) na het einde. De server dwingt dit af, ook voor de offline wachtrij (op basis van het tijdstip van invoer). Een volgende inzet kan pas starten als de afrondtijd van de vorige voorbij is.
 - Een ploeg kan vervallen (reden verplicht); de planning is aan te passen (tijden, volgorde, alles verschuiven).
 - De jury kan achteraf scores en tijden corrigeren; een toelichting is altijd verplicht en alles komt in het logboek.
 - Tijdens de prijsuitreiking stuurt de server alleen de gegevens van reeds onthulde plekken naar het groot scherm.
+- Per ploeg is een afdrukbare verzamelstaat beschikbaar (opslaan als PDF) en er is een CSV-export van de hele dag.
 
 ## Lokaal draaien
 

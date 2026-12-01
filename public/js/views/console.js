@@ -26,7 +26,10 @@ export async function consoleView(root, [dayId, tabParam]) {
   const act = (fn) => async (...a) => { try { await fn(...a); } catch (e) { fail(e); } };
   const refresh = async () => { try { await load(); draw(); } catch (e) { if (e.status === 401) go('/login'); } };
   const team = (id) => S.teams.find((t) => t.id === +id);
-  const nItems = (roleId) => S.categories.reduce((n, c) => n + c.items.filter((i) => i.roles.includes(roleId)).length, 0);
+  const nItems = (roleId) => {
+    const role = S.roles.find((r) => r.id === roleId);
+    return S.categories.reduce((n, c) => n + c.items.filter((i) => i.active && i.roles.includes(roleId)).reduce((m, i) => m + (i.kind === 'check' ? 1 : role.persons.length), 0), 0);
+  };
 
   /* ---------- opbouw ---------- */
   function draw() {
@@ -114,35 +117,48 @@ export async function consoleView(root, [dayId, tabParam]) {
     if (!sheetTeam || !team(sheetTeam)) sheetTeam = (S.teams.find((t) => t.status === 'done') || S.teams[0] || {}).id;
     if (!sheetTeam) { box.innerHTML = '<p class="ink2">Er zijn nog geen ploegen.</p>'; return; }
     try { sheet = await api('GET', `/teams/${sheetTeam}/sheet`); } catch (e) { box.innerHTML = `<p class="err">${esc(e.message)}</p>`; return; }
-    const t = sheet.team, roles = sheet.roles;
-    const sum = (r) => sheet.roleSum[r.id] || 0;
+    const t = sheet.team, roles = sheet.roles, V = sheet.verz;
+    const lv = (v) => sheet.levels.find((l) => l.points === v);
+    const code = (it, v) => (it.kind === 'check' ? (v === 1 ? 'Ja' : 'Nee') : (lv(v) || { short: v }).short);
+    const cls = (it, v) => (it.kind === 'check' ? (v === 1 ? 'lv-V' : 'lv-K') : `lv-${(lv(v) || { code: 'V' }).code}`);
+    const cols = roles.flatMap((r) => r.persons.map((p, i) => ({ role: r, person: i, label: p || r.name })));
+    const head1 = roles.map((r) => `<th class="c" colspan="${r.persons.length}">${esc(r.name)}${t.finishedRoles.includes(r.id) ? ' 🔒' : ''}</th>`).join('');
+    const head2 = cols.map((c) => `<th class="c mono">${c.role.persons.length > 1 || c.label !== c.role.name ? esc(c.label) : ''}</th>`).join('');
     const rows = sheet.categories.map((c) => {
-      const items = c.items.filter((i) => i.roles.some((r) => roles.some((x) => x.id === r)));
-      if (!items.length) return '';
-      return `<tr class="cat"><td colspan="${roles.length + 2}"><b>${esc(c.name)}</b></td></tr>` + items.map((i) => {
-        let tot = 0;
-        const cells = roles.map((r) => {
-          if (!i.roles.includes(r.id)) return '<td class="na"></td>';
-          const e = sheet.cells[`${i.id}|${r.id}`];
-          const was = sheet.corrections.some((k) => k.criterion_id === i.id && k.role_id === r.id);
-          if (e) tot += e.value || 0;
-          return `<td class="v ${e && e.value <= sheet.settings.noteBelow ? 'low' : ''}"><button class="cell ${was ? 'corr' : ''}" data-fix data-c="${i.id}" data-r="${r.id}" data-v="${e ? e.value : ''}" ${e && e.note ? `data-tip="${esc(e.note)}"` : 'data-tip="Klik om te corrigeren"'} aria-label="Corrigeer ${esc(i.name)} voor ${esc(r.name)}">${e ? e.value : '?'}${e && e.note ? '*' : ''}${was ? ' ✎' : ''}</button></td>`;
-        }).join('');
-        return `<tr><td>${esc(i.name)}</td>${cells}<td class="n mono">${tot}</td></tr>`;
-      }).join('');
+      const its = c.items.filter((i) => i.active && i.roles.some((r) => roles.some((x) => x.id === r)));
+      if (!its.length) return '';
+      return `<tr class="cat"><td colspan="${cols.length + 1}"><b>${esc(c.name)}</b></td></tr>` + its.map((i) => `<tr><td>${esc(i.name)}${i.comp ? ' <span class="hint">(comp)</span>' : ''}${i.kind === 'check' ? ' <span class="hint">(controle)</span>' : ''}</td>${cols.map((col) => {
+        if (!i.roles.includes(col.role.id) || (i.kind === 'check' && col.person > 0)) return '<td class="na"></td>';
+        const e = sheet.cells[`${i.id}|${col.role.id}|${col.person}`];
+        const was = sheet.corrections.some((k) => k.criterion_id === i.id && k.role_id === col.role.id && (k.person || 0) === col.person);
+        const inner = e && e.value != null ? `<span class="cellv ${cls(i, e.value)}">${code(i, e.value)}</span>` : (i.comp ? '<span class="cellv lv-C" title="Niet beoordeeld: compensatie">C</span>' : '<span class="cellv">?</span>');
+        return `<td class="v"><button class="cell ${was ? 'corr' : ''}" data-fix data-c="${i.id}" data-r="${col.role.id}" data-p="${col.person}" data-k="${i.kind}" data-v="${e && e.value != null ? e.value : ''}" ${e && e.note ? `data-tip="${esc(e.note)}"` : 'data-tip="Klik om te corrigeren"'} aria-label="Corrigeer ${esc(i.name.slice(0, 50))}">${inner}${e && e.note ? '*' : ''}${was ? ' ✎' : ''}</button></td>`;
+      }).join('')}</tr>`).join('');
     }).join('');
+    const cnt = (k) => V.columns.map((c) => `<td class="c mono">${c[k]} × ${{ K: -15, O: 3, V: 6, G: 10 }[k]} = ${c[k] * { K: -15, O: 3, V: 6, G: 10 }[k]}</td>`).join('');
+    const tot = (k) => V.columns.reduce((n, c) => n + c[k] * { K: -15, O: 3, V: 6, G: 10 }[k], 0);
+    const inc = V.incident === 1 ? '✓ Het incident is meester' : V.incident === 2 ? '✗ Het incident is niet meester' : '';
+    const vic = t.rescued_n < t.victims ? `⚠ Niet alle slachtoffers gered (${t.rescued_n} van ${t.victims})` : '';
     box.innerHTML = `<div class="row sp"><h2 style="margin:0"><span>Scoreblad</span></h2><div class="row">
       <select id="sheetSel" style="width:auto">${S.teams.map((x) => `<option value="${x.id}" ${x.id === sheetTeam ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>
-      <a class="btn sm" href="/report/${dayId}/${t.id}" target="_blank" rel="noopener">Rapport</a></div></div>
+      <a class="btn sm" href="/report/${dayId}/${t.id}" target="_blank" rel="noopener">Verzamelstaat</a></div></div>
      <div class="meta" style="grid-template-columns:repeat(auto-fit,minmax(130px,1fr))"><div class="kv"><small>Status</small><b style="font-size:16px">${P.LAB[t.status]}</b></div><div class="kv"><small>Plek</small><b>${t.rank || '–'}</b></div>
-      <div class="kv"><small>Criteria</small><b>${t.crit}</b></div><div class="kv"><small>Bonus redtijd</small><b class="g">+${fmtN(t.red)}</b></div><div class="kv"><small>Bonus speeltijd</small><b class="g">+${fmtN(t.sp)}</b></div><div class="kv"><small>Totaal</small><b class="c">${fmtN(t.total)}</b></div></div>
-     <div class="row" style="margin-bottom:10px"><span class="mut">Speeltijd <b class="mono" style="color:var(--ink)">${fmtMs(t.speelMs)}</b> · ${t.victims > 1 ? 'redtijden' : 'redtijd'} <b class="mono" style="color:var(--ink)">${t.rescues && t.rescues.length ? t.rescues.map((ms, i) => (t.victims > 1 ? `${i + 1}: ` : '') + fmtMs(ms)).join(' · ') : '–'}</b></span>
-      <button class="btn sm" data-fixtime ${t.started_at ? '' : 'disabled'}>Tijd corrigeren</button></div>
-     <div class="scroll sheet"><table><thead><tr><th>Criterium</th>${roles.map((r) => `<th class="c">${esc(r.name)}${t.finishedRoles.includes(r.id) ? ' 🔒' : ''}</th>`).join('')}<th class="n">Totaal</th></tr></thead><tbody>${rows}
-      <tr style="font-weight:700"><td>Totaal per functie</td>${roles.map((r) => `<td class="c mono">${sum(r)}</td>`).join('')}<td class="n mono">${t.crit}</td></tr></tbody></table></div>
-     <p class="hint">* = met toelichting (beweeg erover) · ✎ = gecorrigeerd · klik op een score om te corrigeren (toelichting verplicht).</p>
+      <div class="kv"><small>Technisch totaal</small><b>${fmtN(t.crit)}</b></div><div class="kv"><small>Bonificatie technisch</small><b class="g">+${fmtN(t.techBonus)}</b></div><div class="kv"><small>Compensatie</small><b class="g">+${fmtN(t.comp)}</b></div><div class="kv"><small>Redtijd(en)</small><b class="g">+${fmtN(t.red)}</b></div><div class="kv"><small>Totaal</small><b class="c">${fmtN(t.total)}</b></div></div>
+     <div class="row" style="margin-bottom:10px"><span class="mut">Werktijd <b class="mono" style="color:var(--ink)">${fmtMs(t.speelMs)}</b> · ${t.victims > 1 ? 'redtijden' : 'redtijd'} <b class="mono" style="color:var(--ink)">${t.rescues && t.rescues.length ? t.rescues.map((ms, i) => (t.victims > 1 ? `${i + 1}: ` : '') + fmtMs(ms) + ` (+${fmtN(t.redBonuses[i] ?? 0)})`).join(' · ') : '–'}</b></span>
+      <button class="btn sm" data-fixtime ${t.started_at ? '' : 'disabled'}>Tijd corrigeren</button>${inc ? `<span class="chip">${inc}</span>` : ''}${vic ? `<span class="chip" style="border-color:var(--warn);color:var(--warn)">${vic}</span>` : ''}</div>
+     <div class="scroll sheet"><table><thead><tr><th rowspan="2">Beoordelingspunt</th>${head1}</tr><tr>${head2}</tr></thead><tbody>${rows}</tbody></table></div>
+     <p class="hint">* = met toelichting (beweeg erover) · ✎ = gecorrigeerd · C = compensatievraag niet beoordeeld · klik op een score om te corrigeren (toelichting verplicht).</p>
+     <h3>Verzamelstaat</h3><div class="scroll"><table><thead><tr><th></th>${V.columns.map((c) => `<th class="c mono">${esc(c.label)}</th>`).join('')}<th class="n">Totaal</th></tr></thead><tbody>
+      <tr><td>Onvoldoende (O)</td>${cnt('O')}<td class="n mono">${tot('O')}</td></tr><tr><td>Voldoende (V, norm)</td>${cnt('V')}<td class="n mono">${tot('V')}</td></tr><tr><td>Goed (G)</td>${cnt('G')}<td class="n mono">${tot('G')}</td></tr>
+      <tr><td>Kardinale onvoldoende (KO)</td>${cnt('K')}<td class="n mono">${tot('K')}</td></tr>
+      <tr style="font-weight:700"><td>Totaal</td>${V.columns.map((c) => `<td class="c mono">${c.sum}</td>`).join('')}<td class="n mono">${V.tech}</td></tr></tbody></table></div>
+     <div class="grid" style="margin-top:10px"><div class="c6"><table><tbody>
+      <tr><td>Technisch totaal</td><td class="n mono">${fmtN(V.tech)}</td></tr><tr><td>Bonificatie technisch totaal</td><td class="n mono">+${fmtN(V.techBonus)}</td></tr>
+      <tr><td>Compensatie niet opgeruimd materiaal (${V.compN} × ${V.compPoints})</td><td class="n mono">+${fmtN(V.comp)}</td></tr>
+      ${V.redTimes.map((ms, i) => `<tr><td>${V.victims > 1 ? `${i + 1}e slachtoffer` : 'Redtijd'} · ${fmtMs(ms)}</td><td class="n mono">+${fmtN(V.redBonuses[i] ?? 0)}</td></tr>`).join('')}
+      <tr style="font-weight:700"><td>Totaal aantal punten</td><td class="n mono">${fmtN(V.total)}</td></tr></tbody></table></div></div>
      ${t.finishedRoles.length ? `<div class="row" style="margin-top:8px"><span class="mut">Afgeronde beoordelingen ontgrendelen:</span>${t.finishedRoles.map((rid) => `<button class="btn sm" data-unlock="${rid}">${esc((roles.find((r) => r.id === rid) || {}).name || '')}</button>`).join('')}</div>` : ''}
-     ${sheet.corrections.length ? `<h3>Correcties</h3><table><tbody>${sheet.corrections.map((k) => `<tr><td class="mono mut">${clockOf(k.at)}</td><td>${esc(k.role || '')} · ${esc(k.criterion || '')}</td><td class="mono">${k.old_value ?? '–'} → ${k.new_value}</td><td>“${esc(k.reason)}” · ${esc(k.user || '')}</td></tr>`).join('')}</tbody></table>` : ''}`;
+     ${sheet.corrections.length ? `<h3>Correcties</h3><table><tbody>${sheet.corrections.map((k) => `<tr><td class="mono mut">${clockOf(k.at)}</td><td>${esc(k.role || '')} · ${esc((k.criterion || '').slice(0, 70))}</td><td class="mono">${k.old_value ?? '–'} → ${k.new_value}</td><td>“${esc(k.reason)}” · ${esc(k.user || '')}</td></tr>`).join('')}</tbody></table>` : ''}`;
   }
 
   /* ---------- prijsuitreiking ---------- */
@@ -158,7 +174,7 @@ export async function consoleView(root, [dayId, tabParam]) {
       <p class="hint">${on ? 'Het groot scherm toont nu de prijsuitreiking. Toets: spatie of pijl-rechts voor de volgende plaats.' : 'Zodra je start, schakelt het groot scherm over naar de prijsuitreiking en blijven alle scores verborgen tot ze onthuld zijn.'}</p></section>
      <section class="p" style="margin-top:14px"><h2><span>Voorbeeld voor de jury</span><span class="mono mut">${on ? rev + ' VAN ' + n + ' ONTHULD' : ''}</span></h2><div class="board">${ranked.slice().reverse().map((t) => {
         const shown = on && t.rank > n - rev;
-        return `<div class="r ${t.rank === 1 ? 'first' : ''}"><span class="p1">${t.rank}</span><span>${esc(t.name)}<small>criteria ${t.crit} · redtijd +${fmtN(t.red)} · speeltijd +${fmtN(t.sp)} · ${fmtMs(t.speelMs)}</small></span><span><b>${fmtN(t.total)}</b> <small>${on ? (shown ? 'onthuld' : 'nog verborgen') : ''}</small></span></div>`;
+        return `<div class="r ${t.rank === 1 ? 'first' : ''}"><span class="p1">${t.rank}</span><span>${esc(t.name)}<small>technisch ${fmtN(t.crit)} · bonificatie +${fmtN(t.techBonus)} · compensatie +${fmtN(t.comp)} · redtijd +${fmtN(t.red)} · werktijd ${fmtMs(t.speelMs)}</small></span><span><b>${fmtN(t.total)}</b> <small>${on ? (shown ? 'onthuld' : 'nog verborgen') : ''}</small></span></div>`;
       }).join('') || '<div class="r"><span></span><span class="mut">Nog geen uitslag</span><span></span></div>'}</div></section>`;
   }
 
@@ -213,11 +229,13 @@ export async function consoleView(root, [dayId, tabParam]) {
     }
     if (t.dataset.cer) { await post(`/days/${dayId}/ceremony`, { action: t.dataset.cer }); await refresh(); return; }
     if (t.dataset.fix !== undefined) {
+      const check = t.dataset.k === 'check';
+      const options = check ? [[1, 'Ja (gedaan)'], [2, 'Nee (niet gedaan)']] : sheet.levels.slice().reverse().map((l) => [l.points, `${l.short} · ${l.label} (${l.points} punten)`]);
       const v = await ask({ title: 'Score corrigeren', text: 'Een correctie vraagt altijd om een toelichting en komt in het logboek.', fields: [
-        { name: 'value', label: 'Nieuwe score', type: 'select', value: t.dataset.v || 8, options: Object.entries(sheet.labels).sort((a, b) => b[0] - a[0]).map(([n, l]) => [n, `${n} · ${l}`]) },
+        { name: 'value', label: 'Nieuwe score', type: 'select', value: t.dataset.v || (check ? 1 : 6), options },
         { name: 'reason', label: 'Toelichting (verplicht)', type: 'textarea', required: true, minLength: 3 }] });
       if (!v) return;
-      await post(`/teams/${sheetTeam}/correct`, { criterion_id: +t.dataset.c, role_id: +t.dataset.r, value: +v.value, reason: v.reason }); toast('Correctie opgeslagen', 'ok'); await refresh(); return;
+      await post(`/teams/${sheetTeam}/correct`, { criterion_id: +t.dataset.c, role_id: +t.dataset.r, person: +t.dataset.p, value: +v.value, reason: v.reason }); toast('Correctie opgeslagen', 'ok'); await refresh(); return;
     }
     if (t.dataset.fixtime !== undefined) {
       const tm = sheet.team;

@@ -3,7 +3,7 @@ import QRCode from 'qrcode';
 import { all, get, run } from '../db.js';
 import { canAccessDay, dayAccess, hashPw, requireAdmin, requireUser } from '../auth.js';
 import { ah, bad, code, int, normHM, rid, str } from '../util.js';
-import { createDay, DEFAULT_SETTINGS, loadConfig, logEvent, parseSettings } from '../logic.js';
+import { createDay, DEFAULT_SETTINGS, defaultRedTable, defaultTechTable, loadConfig, logEvent, parseSettings, parseTable } from '../logic.js';
 import { emit } from '../hub.js';
 
 export const adminRouter = Router();
@@ -32,7 +32,7 @@ adminRouter.get('/days/:dayId/config', dayAccess, ah(async (req, res) => {
   const { day } = cfg;
   res.json({
     day: { id: day.id, title: day.title, date: day.date, place: day.place, trophy: day.trophy, phase: day.phase, join_code: day.join_code, display_key: day.display_key, show_scores: !!day.show_scores },
-    settings: cfg.settings, defaults: DEFAULT_SETTINGS,
+    settings: cfg.settings, defaults: { ...DEFAULT_SETTINGS, techTable: defaultTechTable(), redTable: defaultRedTable() },
     roles: cfg.roles, categories: cfg.categories,
     teams: cfg.teams.map((t) => ({ id: t.id, name: t.name, sort: t.sort, meld: t.meld, start: t.start, started: !!t.started_at, out: !!t.out })),
     jury, joinUrl: `${base}/join?code=${day.join_code}`, displayUrl: `${base}/display/${day.display_key}`,
@@ -47,11 +47,13 @@ adminRouter.patch('/days/:dayId', requireAdmin, dayAccess, ah(async (req, res) =
     const s = b.settings;
     const num = (v, min, max, def) => { const n = Number(v); return Number.isFinite(n) && n >= min && n <= max ? n : def; };
     settings.maxSpeelMin = num(s.maxSpeelMin, 1, 240, settings.maxSpeelMin);
-    settings.maxRedMin = num(s.maxRedMin, 1, 240, settings.maxRedMin);
-    settings.bonusPerMin = num(s.bonusPerMin, 0, 100, settings.bonusPerMin);
     settings.wrapMin = num(s.wrapMin, 0, 60, settings.wrapMin);
-    settings.noteBelow = num(s.noteBelow, 0, 10, settings.noteBelow);
-    if (['floor', 'round', 'exact'].includes(s.rounding)) settings.rounding = s.rounding;
+    settings.compPoints = num(s.compPoints, 0, 50, settings.compPoints);
+    for (const key of ['techTable', 'redTable']) {
+      if (typeof s[key] !== 'string') continue;
+      try { if (!parseTable(s[key]).length) throw new Error('De tabel is leeg.'); } catch (e) { bad((key === 'techTable' ? 'Bonificatie technisch totaal' : 'Bonificatie redtijd') + ': ' + e.message); }
+      settings[key] = s[key].trim();
+    }
     if (s.victims !== undefined) {
       const v = Math.max(1, Math.min(10, Math.round(Number(s.victims)) || 1));
       if (v !== settings.victims) {
@@ -74,6 +76,7 @@ adminRouter.patch('/days/:dayId', requireAdmin, dayAccess, ah(async (req, res) =
 adminRouter.delete('/days/:dayId', requireAdmin, dayAccess, ah(async (req, res) => {
   const id = req.dayId;
   const T = '(SELECT id FROM teams WHERE day_id=?)';
+  await run(`DELETE FROM marks WHERE team_id IN ${T}`, [id]);
   await run(`DELETE FROM scores WHERE team_id IN ${T}`, [id]);
   await run(`DELETE FROM finals WHERE team_id IN ${T}`, [id]);
   await run(`DELETE FROM rescues WHERE team_id IN ${T}`, [id]);
@@ -171,7 +174,7 @@ adminRouter.delete('/days/:dayId/jury/:userId', requireAdmin, dayAccess, ah(asyn
 /* ---------- criteria, categorieën, functies ---------- */
 async function structureOpen(dayId) {
   const r = await get('SELECT COUNT(*) AS n FROM teams WHERE day_id=? AND started_at IS NOT NULL', [dayId]);
-  if (r.n) bad('De wedstrijd is al begonnen; de opzet van criteria en functies is vergrendeld. Namen kun je nog wel wijzigen.', 409);
+  if (r.n) bad('De wedstrijd is al begonnen; de opzet van functies en beoordelingspunten is vergrendeld. Namen kun je nog wel wijzigen.', 409);
 }
 async function owned(table, id, req) {
   const row = await get(`SELECT * FROM ${table} WHERE id=?`, [Number(id)]);
@@ -187,23 +190,34 @@ const setCritRoles = async (critId, ids) => {
   await run('DELETE FROM criterion_roles WHERE criterion_id=?', [critId]);
   for (const r of ids) await run('INSERT INTO criterion_roles(criterion_id,role_id) VALUES(?,?)', [critId, r]);
 };
+const personsOf = (v) => {
+  const arr = (Array.isArray(v) ? v : String(v ?? '').split(',')).map((x) => str(x, 12));
+  return JSON.stringify(arr.length ? arr.slice(0, 6) : ['']);
+};
+const flag = (v, def = 0) => (v === undefined ? def : v === true || v === 1 || v === '1' ? 1 : 0);
 
 adminRouter.post('/days/:dayId/roles', requireAdmin, dayAccess, ah(async (req, res) => {
   await structureOpen(req.dayId);
   const name = str(req.body.name, 60); if (!name) bad('Geef de functie een naam.');
   const m = await get('SELECT COALESCE(MAX(sort),-1) AS m FROM roles WHERE day_id=?', [req.dayId]);
-  res.json({ id: (await run('INSERT INTO roles(day_id,name,sort) VALUES(?,?,?)', [req.dayId, name, m.m + 1])).id });
+  res.json({ id: (await run('INSERT INTO roles(day_id,name,persons,sort) VALUES(?,?,?,?)', [req.dayId, name, personsOf(req.body.persons ?? ['']), m.m + 1])).id });
 }));
 adminRouter.patch('/roles/:id', requireAdmin, ah(async (req, res) => {
   const r = await owned('roles', req.params.id, req);
-  await run('UPDATE roles SET name=? WHERE id=?', [str(req.body.name, 60) || r.name, r.id]);
+  let persons = r.persons || '[""]';
+  if (req.body.persons !== undefined) {
+    const next = personsOf(req.body.persons);
+    if (JSON.parse(next).length !== JSON.parse(persons).length) await structureOpen(r.day_id);
+    persons = next;
+  }
+  await run('UPDATE roles SET name=?,persons=? WHERE id=?', [str(req.body.name, 60) || r.name, persons, r.id]);
   emit(r.day_id); res.json({ ok: true });
 }));
 adminRouter.delete('/roles/:id', requireAdmin, ah(async (req, res) => {
   const r = await owned('roles', req.params.id, req);
   await structureOpen(r.day_id);
   await run('DELETE FROM criterion_roles WHERE role_id=?', [r.id]);
-  await run('UPDATE observers SET role_id=NULL,status=\'pending\' WHERE role_id=?', [r.id]);
+  await run("UPDATE observers SET role_id=NULL,status='pending' WHERE role_id=?", [r.id]);
   await run('DELETE FROM roles WHERE id=?', [r.id]);
   res.json({ ok: true });
 }));
@@ -212,11 +226,14 @@ adminRouter.post('/days/:dayId/categories', requireAdmin, dayAccess, ah(async (r
   await structureOpen(req.dayId);
   const name = str(req.body.name, 100); if (!name) bad('Geef de categorie een naam.');
   const m = await get('SELECT COALESCE(MAX(sort),-1) AS m FROM categories WHERE day_id=?', [req.dayId]);
-  res.json({ id: (await run('INSERT INTO categories(day_id,name,short,sort) VALUES(?,?,?,?)', [req.dayId, name, str(req.body.short, 24), m.m + 1])).id });
+  res.json({ id: (await run('INSERT INTO categories(day_id,name,short,active,sort) VALUES(?,?,?,?,?)', [req.dayId, name, str(req.body.short, 24), flag(req.body.active, 1), m.m + 1])).id });
 }));
 adminRouter.patch('/categories/:id', requireAdmin, ah(async (req, res) => {
   const c = await owned('categories', req.params.id, req);
-  await run('UPDATE categories SET name=?,short=? WHERE id=?', [str(req.body.name, 100) || c.name, req.body.short !== undefined ? str(req.body.short, 24) : c.short, c.id]);
+  const active = flag(req.body.active, c.active ?? 1);
+  if (active !== (c.active ?? 1)) await structureOpen(c.day_id);
+  await run('UPDATE categories SET name=?,short=?,active=? WHERE id=?', [str(req.body.name, 100) || c.name, req.body.short !== undefined ? str(req.body.short, 24) : c.short, active, c.id]);
+  emit(c.day_id);
   res.json({ ok: true });
 }));
 adminRouter.delete('/categories/:id', requireAdmin, ah(async (req, res) => {
@@ -231,19 +248,24 @@ adminRouter.delete('/categories/:id', requireAdmin, ah(async (req, res) => {
 adminRouter.post('/categories/:id/criteria', requireAdmin, ah(async (req, res) => {
   const c = await owned('categories', req.params.id, req);
   await structureOpen(c.day_id);
-  const name = str(req.body.name, 160); if (!name) bad('Geef het criterium een naam.');
+  const name = str(req.body.name, 300); if (!name) bad('Geef het beoordelingspunt een omschrijving.');
   const m = await get('SELECT COALESCE(MAX(sort),-1) AS m FROM criteria WHERE category_id=?', [c.id]);
-  const id = (await run('INSERT INTO criteria(day_id,category_id,name,sort) VALUES(?,?,?,?)', [c.day_id, c.id, name, m.m + 1])).id;
+  const id = (await run('INSERT INTO criteria(day_id,category_id,name,kind,comp,active,sort) VALUES(?,?,?,?,?,?,?)',
+    [c.day_id, c.id, name, req.body.kind === 'check' ? 'check' : 'score', flag(req.body.comp), flag(req.body.active, 1), m.m + 1])).id;
   await setCritRoles(id, await roleIdsOf(c.day_id, req.body.roles));
   res.json({ id });
 }));
 adminRouter.patch('/criteria/:id', requireAdmin, ah(async (req, res) => {
   const c = await owned('criteria', req.params.id, req);
-  await run('UPDATE criteria SET name=? WHERE id=?', [str(req.body.name, 160) || c.name, c.id]);
+  const kind = req.body.kind === undefined ? c.kind : req.body.kind === 'check' ? 'check' : 'score';
+  const comp = flag(req.body.comp, c.comp), active = flag(req.body.active, c.active ?? 1);
+  if (kind !== c.kind || comp !== (c.comp || 0) || active !== (c.active ?? 1)) await structureOpen(c.day_id);
+  await run('UPDATE criteria SET name=?,kind=?,comp=?,active=? WHERE id=?', [str(req.body.name, 300) || c.name, kind, comp, active, c.id]);
   if (req.body.roles !== undefined) {
     await structureOpen(c.day_id);
     await setCritRoles(c.id, await roleIdsOf(c.day_id, req.body.roles));
   }
+  emit(c.day_id);
   res.json({ ok: true });
 }));
 adminRouter.delete('/criteria/:id', requireAdmin, ah(async (req, res) => {

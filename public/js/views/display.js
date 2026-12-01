@@ -44,7 +44,7 @@ export async function displayView(root, [key]) {
       const fresh = !r.hidden && r.rank === n - reveal + 1 && reveal > prevReveal;
       return r.hidden
         ? `<div class="r hid"><span class="p1">${r.rank}</span><span>• • •</span><span></span></div>`
-        : `<div class="r ${r.rank === 1 ? 'first' : ''} ${fresh ? 'reveal-in' : ''}"><span class="p1">${r.rank}</span><span>${esc(r.name)}<small>criteria ${r.crit} · redtijd +${fmtN(r.red)} · speeltijd +${fmtN(r.sp)} · ${fmtMs(r.speelMs)}</small></span><b>${fmtN(r.total)}</b></div>`;
+        : `<div class="r ${r.rank === 1 ? 'first' : ''} ${fresh ? 'reveal-in' : ''}"><span class="p1">${r.rank}</span><span>${esc(r.name)}<small>technisch ${fmtN(r.crit)} · bonificatie +${fmtN(r.techBonus)} · compensatie +${fmtN(r.comp)} · redtijd +${fmtN(r.red)} · ${fmtMs(r.speelMs)}</small></span><b>${fmtN(r.total)}</b></div>`;
     }).join('');
     prevReveal = reveal;
     const w = done && S.board.find((r) => r.rank === 1);

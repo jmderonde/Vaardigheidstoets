@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { all, get, run } from '../db.js';
 import { limit } from '../auth.js';
 import { ah, bad, int, rid, str } from '../util.js';
-import { loadConfig, logEvent, parseSettings, SC_MAX, SC_MIN, teamStatus } from '../logic.js';
+import { cellsOf, LEVELS, loadConfig, logEvent, NOTE_POINTS, parseSettings, teamStatus, validValue } from '../logic.js';
 import { emit, subscribe } from '../hub.js';
 import { observerState } from '../state.js';
 import { BAAN_ACTIONS, performTeamAction } from '../actions.js';
@@ -78,34 +78,36 @@ async function applyItem(obs, item, ctx) {
   if (!role) return { ok: false, reason: 'unknown_role' };
   if (!windowOpen(t, ctx.settings, Number(item.ts) || now, now)) return { ok: false, reason: 'closed' };
   const fin = isBaan ? null : await get('SELECT 1 AS x FROM finals WHERE team_id=? AND role_id=?', [t.id, roleId]);
+  const cells = cellsOf(ctx.cfg).filter((c) => c.role === roleId);
 
   if (item.type === 'finish') {
     if (isBaan) return { ok: false, reason: 'not_allowed' };
     if (fin) return { ok: true, already: true };
-    const items = ctx.cfg.categories.flatMap((c) => c.items.filter((i) => i.roles.includes(roleId)));
-    const mine = await all('SELECT criterion_id,value,note FROM scores WHERE team_id=? AND role_id=?', [t.id, roleId]);
-    const m = new Map(mine.map((x) => [x.criterion_id, x]));
-    for (const i of items) {
-      const e = m.get(i.id);
-      if (!e || !e.value) return { ok: false, reason: 'incomplete' };
-      if (e.value <= ctx.settings.noteBelow && !(e.note || '').trim()) return { ok: false, reason: 'note_missing' };
+    const mine = await all('SELECT criterion_id,person,value,note FROM marks WHERE team_id=? AND role_id=?', [t.id, roleId]);
+    const m = new Map(mine.map((x) => [`${x.criterion_id}|${x.person}`, x]));
+    for (const c of cells) {
+      const e = m.get(`${c.crit.id}|${c.person}`);
+      // compensatievragen mogen onbeoordeeld blijven (daarvoor volgt compensatie)
+      if (!e || e.value == null) { if (c.crit.comp) continue; return { ok: false, reason: 'incomplete' }; }
+      if (c.crit.kind !== 'check' && NOTE_POINTS.includes(e.value) && !(e.note || '').trim()) return { ok: false, reason: 'note_missing' };
     }
     await run('INSERT OR IGNORE INTO finals(team_id,role_id,at) VALUES(?,?,?)', [t.id, roleId, now]);
     return { ok: true, finished: true };
   }
 
   if (fin) return { ok: false, reason: 'finished' };
-  const criterionId = int(item.criterion_id), value = int(item.value);
-  if (value == null || value < SC_MIN || value > SC_MAX) return { ok: false, reason: 'bad_value' };
-  const crit = ctx.cfg.categories.flatMap((c) => c.items).find((i) => i.id === criterionId && i.roles.includes(roleId));
-  if (!crit) return { ok: false, reason: 'not_applicable' };
-  const old = isBaan ? await get('SELECT value FROM scores WHERE team_id=? AND criterion_id=? AND role_id=?', [t.id, criterionId, roleId]) : null;
+  const criterionId = int(item.criterion_id), value = int(item.value), person = int(item.person, 0);
+  const cell = cells.find((c) => c.crit.id === criterionId && c.person === person);
+  if (!cell) return { ok: false, reason: 'not_applicable' };
+  if (value == null || !validValue(cell.crit, value)) return { ok: false, reason: 'bad_value' };
+  const old = isBaan ? await get('SELECT value FROM marks WHERE team_id=? AND criterion_id=? AND role_id=? AND person=?', [t.id, criterionId, roleId, person]) : null;
   await run(
-    `INSERT INTO scores(team_id,criterion_id,role_id,value,note,observer_id,updated_at) VALUES(?,?,?,?,?,?,?)
-     ON CONFLICT(team_id,criterion_id,role_id) DO UPDATE SET value=excluded.value,note=excluded.note,observer_id=excluded.observer_id,updated_at=excluded.updated_at`,
-    [t.id, criterionId, roleId, value, str(item.note, 500), obs.id, now]);
+    `INSERT INTO marks(team_id,criterion_id,role_id,person,value,note,observer_id,updated_at) VALUES(?,?,?,?,?,?,?,?)
+     ON CONFLICT(team_id,criterion_id,role_id,person) DO UPDATE SET value=excluded.value,note=excluded.note,observer_id=excluded.observer_id,updated_at=excluded.updated_at`,
+    [t.id, criterionId, roleId, person, value, str(item.note, 500), obs.id, now]);
   if (isBaan && old && old.value !== value) {
-    await logEvent(t.day_id, 'BAANLEIDER', 'v', `${obs.name} (baanleider) wijzigde ${role.name} · ${crit.name}: ${old.value} → ${value} · ${t.name}`);
+    const lab = (v) => (cell.crit.kind === 'check' ? (v === 1 ? 'ja' : 'nee') : (LEVELS.find((l) => l.points === v) || { short: v }).short);
+    await logEvent(t.day_id, 'BAANLEIDER', 'v', `${obs.name} (baanleider) wijzigde ${role.name}${role.persons.length > 1 ? ' ' + (role.persons[person] || '') : ''} · ${cell.crit.name.slice(0, 60)}: ${lab(old.value)} → ${lab(value)} · ${t.name}`);
   }
   return { ok: true };
 }

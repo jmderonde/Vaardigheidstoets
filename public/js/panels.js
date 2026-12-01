@@ -6,12 +6,12 @@ export const toHM = (min) => { min = Math.max(0, Math.min(1439, min)); return `$
 export const LAB = { plan: '○ Gepland', ready: '⚡ Ready', run: '● Lopend', wrap: '◐ Afronden', done: '✓ Gespeeld', out: '✕ Vervallen' };
 export const isFuture = (t) => t.status === 'plan' || t.status === 'ready';
 
-export function bonusPts(ms, maxMin, s) {
-  if (ms == null) return 0;
-  const rem = (maxMin * 60000 - ms) / 60000;
-  if (rem <= 0) return 0;
-  const m = s.rounding === 'floor' ? Math.floor(rem) : s.rounding === 'round' ? Math.round(rem) : Math.round(rem * 100) / 100;
-  return m * s.bonusPerMin;
+// Bonus per slachtoffer volgens de redtijdentabel (decimale minuten, klassen van een minuut).
+export function redBonusOf(ms, rows) {
+  if (ms == null || !rows) return 0;
+  const min = Math.round(ms / 60000 * 100) / 100;
+  for (const r of rows) if (min >= r.from - 1e-9 && min <= r.to + 1e-9) return r.pts;
+  return 0;
 }
 const minutesOfDay = (ms) => { const d = new Date(ms); return d.getHours() * 60 + d.getMinutes() + d.getSeconds() / 60; };
 
@@ -58,7 +58,7 @@ export function liveHTML(t, s, controls = '') {
     <circle cx="140" cy="140" r="96" fill="none" stroke="rgba(56,189,248,.2)" stroke-dasharray="2 8"/></svg>
     <div class="mid"><div class="big" data-l="big">00:00</div><div class="lbl" data-l="lbl">speeltijd</div><div class="max" data-l="max">max ${fmtMs(s.maxSpeelMin * 60000)}</div></div></div>
    <div><div class="team">${idle ? 'Geen inzet actief' : esc(t.name)}</div><div style="margin-top:8px">${state}</div>
-    <div class="meta"><div class="kv"><small data-l="redlbl">Redtijd</small><b class="g" data-l="red">–</b></div><div class="kv"><small>Bonus redtijd</small><b class="g" data-l="bred">–</b></div><div class="kv"><small>Bonus speeltijd nu</small><b class="c" data-l="bsp">–</b></div></div>
+    <div class="meta"><div class="kv"><small data-l="redlbl">Redtijd</small><b class="g" data-l="red">–</b></div><div class="kv"><small>Bonus redtijd</small><b class="g" data-l="bred">–</b></div><div class="kv"><small>Slachtoffers gered</small><b class="c" data-l="bsp">–</b></div></div>
     <div class="mono" data-l="resl" style="color:var(--ink2);font-size:13px;margin:-6px 0 10px"></div>
     <div class="steps">${stepsOf(t).join('')}</div>${controls}</div></div>`;
 }
@@ -82,9 +82,9 @@ export function tickLive(root, t, s, now) {
   q('red').textContent = red != null ? fmtMs(red) : (t.ended_at ? 'niet gered' : fmtMs(now - t.started_at));
   q('red').style.opacity = red != null ? 1 : 0.6;
   const rs = t.rescues || [];
-  q('bred').textContent = rs.length ? '+' + fmtN(rs.reduce((sum, ms) => sum + bonusPts(ms, s.maxRedMin, s), 0)) : '–';
-  q('resl').textContent = V > 1 && rs.length ? 'Per slachtoffer: ' + rs.map((ms, i) => `${i + 1}: ${fmtMs(ms)} (+${fmtN(bonusPts(ms, s.maxRedMin, s))})`).join(' · ') : '';
-  q('bsp').textContent = '+' + fmtN(bonusPts(sp, s.maxSpeelMin, s));
+  q('bred').textContent = rs.length ? '+' + fmtN(rs.reduce((sum, ms) => sum + redBonusOf(ms, s.redRows), 0)) : '–';
+  q('resl').textContent = V > 1 && rs.length ? 'Per slachtoffer: ' + rs.map((ms, i) => `${i + 1}: ${fmtMs(ms)} (+${fmtN(redBonusOf(ms, s.redRows))})`).join(' · ') : '';
+  q('bsp').textContent = `${t.rescued_n || 0} / ${V}`;
 }
 
 /* ---------- volgende ploeg ---------- */
@@ -118,7 +118,7 @@ export function tickNext(root, now) {
 export function planningRows(teams, { edit = false, showScores = true, warn = () => '' } = {}) {
   const scoreCell = (t) => {
     if (t.total == null || !showScores) return '<span class="mut">–</span>';
-    return `<span class="sc">${fmtN(t.total)}<span class="mini" style="width:${Math.max(0, (t.total - 300) / 2.5)}px"></span></span>`;
+    return `<span class="sc">${fmtN(t.total)}<span class="mini" style="width:${Math.max(0, t.total / 14)}px"></span></span>`;
   };
   return teams.map((t, i) => {
     const ed = edit && isFuture(t);

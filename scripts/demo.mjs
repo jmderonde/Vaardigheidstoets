@@ -40,19 +40,28 @@ async function play(i, skill, speelMin, redMin, running = false, partial = 1) {
   for (const c of cells) {
     n++;
     if (partial < 1 && n > cells.length * partial) continue;
-    let v = Math.max(4, Math.min(10, Math.round(skill + (rnd() - 0.5) * 3)));
-    await run('INSERT INTO scores(team_id,criterion_id,role_id,value,note,observer_id,updated_at) VALUES(?,?,?,?,?,NULL,?)', [id, c.crit.id, c.role, v, v <= 5 ? 'Voorbeeldtoelichting.' : '', start + 10 * MIN]);
+    // Compensatievragen blijven soms leeg (niet opgeruimd); verder vooral V en G, af en toe O of KO.
+    if (c.crit.comp && rnd() < 0.15) continue;
+    let v;
+    if (c.crit.kind === 'check') v = 1;
+    else {
+      const r = rnd() + (skill - 0.7) * 0.9;
+      v = r > 0.93 ? 10 : r > 0.12 ? 6 : r > 0.02 ? 3 : -15;
+      if (r > 0.82 && r <= 0.93) v = 10;
+    }
+    const note = c.crit.kind !== 'check' && [-15, 3, 10].includes(v) ? (v === 10 ? 'Voorbeeld: bovenmatig uitgevoerd.' : v === 3 ? 'Voorbeeld: slordigheden, wel veilig.' : 'Voorbeeld: kardinale fout, afgestemd met de teamleider.') : '';
+    await run('INSERT INTO marks(team_id,criterion_id,role_id,person,value,note,observer_id,updated_at) VALUES(?,?,?,?,?,?,NULL,?)', [id, c.crit.id, c.role, c.person, v, note, start + 10 * MIN]);
   }
   if (!running) for (const r of cfg.roles) await run('INSERT OR IGNORE INTO finals(team_id,role_id,at) VALUES(?,?,?)', [id, r.id, ended + MIN]);
 }
-const sk = [8.0, 7.6, 7.2, 6.9, 8.3];
+const sk = [0.8, 0.7, 0.62, 0.55, 0.85];
 const sp = [21, 24.6, 19.7, 26.2, 17.9], rd = [2, 6.4, 4.1, 9.5, 3.3];
 for (let i = 0; i < 5; i++) await play(i, sk[i], sp[i], rd[i]);
-await play(5, 7.7, 0, 5.2, true, 0.8);
+await play(5, 0.7, 0, 5.2, true, 0.8);
 await run('UPDATE teams SET gemeld_at=?,ready_at=?,ready_by=? WHERE id=?', [now - 3 * MIN, now - 1 * MIN, 'Piet Baan (baanleider)', ids[6]]);
 
 // waarnemers (vaste tokens, zodat je ze lokaal kunt uitproberen)
-const obs = [['Kees Jansen', 'Bevelvoerder'], ['Anouk Bakker', '1 en 2'], ['Mo El Idrissi', '3 en 4'], ['Sander Visser', 'Chauffeur']];
+const obs = [['Kees Jansen', 'Bevelvoerder'], ['Anouk Bakker', 'Aanvalsploeg'], ['Mo El Idrissi', 'Waterploeg'], ['Sander Visser', 'Chauffeur-voertuigbedienaar']];
 for (const [i, [name, r]] of obs.entries()) await run('INSERT INTO observers(day_id,name,token,role_id,status,last_seen,created_at) VALUES(?,?,?,?,\'linked\',?,?)', [dayId, name, `demo-obs-${i + 1}`, role(r), i === 2 ? now - 120000 : now, now]);
 await run('INSERT INTO observers(day_id,name,token,staff,status,last_seen,created_at) VALUES(?,?,?,?,\'linked\',?,?)', [dayId, 'Roos Smit', 'demo-obs-coord', 'coordinator', now, now]);
 await run('INSERT INTO observers(day_id,name,token,staff,status,last_seen,created_at) VALUES(?,?,?,?,\'linked\',?,?)', [dayId, 'Piet Baan', 'demo-obs-baan', 'baanleider', now, now]);

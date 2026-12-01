@@ -50,6 +50,9 @@ CREATE TABLE IF NOT EXISTS observers(
 CREATE TABLE IF NOT EXISTS scores(
   team_id INTEGER, criterion_id INTEGER, role_id INTEGER, value INTEGER, note TEXT,
   observer_id INTEGER, updated_at INTEGER, PRIMARY KEY(team_id,criterion_id,role_id));
+CREATE TABLE IF NOT EXISTS marks(
+  team_id INTEGER, criterion_id INTEGER, role_id INTEGER, person INTEGER DEFAULT 0, value INTEGER, note TEXT,
+  observer_id INTEGER, updated_at INTEGER, PRIMARY KEY(team_id,criterion_id,role_id,person));
 CREATE TABLE IF NOT EXISTS rescues(team_id INTEGER, seq INTEGER, at INTEGER, PRIMARY KEY(team_id,seq));
 CREATE TABLE IF NOT EXISTS finals(team_id INTEGER, role_id INTEGER, at INTEGER, PRIMARY KEY(team_id,role_id));
 CREATE TABLE IF NOT EXISTS corrections(
@@ -61,12 +64,24 @@ CREATE INDEX IF NOT EXISTS idx_obs_day ON observers(day_id);
 CREATE INDEX IF NOT EXISTS idx_events_day ON events(day_id,id);
 `;
 
+async function addColumn(table, column, ddl) {
+  const cols = (await all(`PRAGMA table_info(${table})`)).map((c) => c.name);
+  if (!cols.includes(column)) await run(`ALTER TABLE ${table} ADD COLUMN ${column} ${ddl}`);
+}
+
 export async function migrate() {
   await db.executeMultiple(SCHEMA);
   // Kolom "staff" (coordinator | baanleider) vervangt de oude vlag "timekeeper".
   const cols = (await all('PRAGMA table_info(observers)')).map((c) => c.name);
   if (!cols.includes('staff')) {
     await run('ALTER TABLE observers ADD COLUMN staff TEXT');
-    await run('UPDATE observers SET staff=\'coordinator\' WHERE timekeeper=1');
+    await run("UPDATE observers SET staff='coordinator' WHERE timekeeper=1");
   }
+  // ABWC-model: personen per functie, actieve onderdelen, controlevragen en compensatievragen.
+  await addColumn('roles', 'persons', 'TEXT');
+  await addColumn('categories', 'active', 'INTEGER DEFAULT 1');
+  await addColumn('criteria', 'kind', "TEXT DEFAULT 'score'");
+  await addColumn('criteria', 'comp', 'INTEGER DEFAULT 0');
+  await addColumn('criteria', 'active', 'INTEGER DEFAULT 1');
+  await addColumn('corrections', 'person', 'INTEGER DEFAULT 0');
 }

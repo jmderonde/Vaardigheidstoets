@@ -83,7 +83,7 @@ export async function performTeamAction(t, action, { reason = '', on = true } = 
     case 'abort': {
       if (!['run', 'wrap', 'done'].includes(st)) bad('Er is niets af te breken.', 409);
       if (String(reason).length < 3) bad('Geef een reden voor het afbreken.');
-      await run('DELETE FROM scores WHERE team_id=?', [t.id]);
+      await run('DELETE FROM marks WHERE team_id=?', [t.id]);
       await run('DELETE FROM finals WHERE team_id=?', [t.id]);
       await run('DELETE FROM rescues WHERE team_id=?', [t.id]);
       await run('UPDATE teams SET started_at=NULL,rescued_at=NULL,ended_at=NULL,locked=0 WHERE id=?', [t.id]);

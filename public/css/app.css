@@ -255,3 +255,25 @@ svg text{fill:var(--ink2);font:12px var(--sans)}svg .ink{fill:var(--ink)}
 @media print{body{background:#fff!important;padding:0}.noprint{display:none!important}.report{box-shadow:none;border-radius:0;padding:0}}
 
 .btn.big{min-height:64px;font-size:18px;width:100%;justify-content:center;margin-top:10px}
+
+/* KO / O / V / G */
+.lvls{display:flex;gap:6px}
+.lvl{flex:1;min-width:0;min-height:48px;padding:4px 2px;border-radius:12px;border:1px solid var(--line);background:rgba(20,36,58,.8);font-weight:700;font-size:16px;letter-spacing:.04em}
+.lvl.big{min-height:66px;font-size:22px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:0;line-height:1.1}
+.lvl small{font-size:11px;font-weight:500;color:var(--ink2);letter-spacing:0}
+.lvl:disabled{opacity:.55}
+.lvl.on{color:#fff}
+.lvl.lv-K.on{background:linear-gradient(135deg,rgba(251,113,133,.45),rgba(251,113,133,.18));border-color:var(--bad);box-shadow:0 0 16px rgba(251,113,133,.35)}
+.lvl.lv-O.on{background:linear-gradient(135deg,rgba(251,191,36,.4),rgba(251,191,36,.14));border-color:var(--warn);box-shadow:0 0 16px rgba(251,191,36,.3)}
+.lvl.lv-V.on{background:linear-gradient(135deg,rgba(34,211,238,.4),rgba(56,189,248,.15));border-color:var(--cy);box-shadow:0 0 16px rgba(34,211,238,.35)}
+.lvl.lv-G.on{background:linear-gradient(135deg,rgba(52,211,153,.42),rgba(52,211,153,.14));border-color:var(--ok);box-shadow:0 0 16px rgba(52,211,153,.35)}
+span.lvl{display:inline-grid;place-items:center;flex:none;width:42px;min-height:34px;border-radius:8px}
+.dotb.part{border-color:var(--warn)}
+.cellv{display:inline-block;min-width:28px;padding:1px 6px;border-radius:6px;font:700 13px var(--mono);text-align:center;border:1px solid var(--line)}
+.cellv.lv-K{background:rgba(251,113,133,.22);border-color:var(--bad);color:#ffd5db}
+.cellv.lv-O{background:rgba(251,191,36,.16);border-color:var(--warn);color:#fde7a3}
+.cellv.lv-V{background:rgba(34,211,238,.12);border-color:rgba(34,211,238,.5)}
+.cellv.lv-G{background:rgba(52,211,153,.18);border-color:var(--ok);color:#c6f6e3}
+.cellv.lv-C{color:var(--ink2)}
+.sw-row{display:flex;align-items:center;gap:10px;padding:6px 0;border-top:1px solid var(--line2)}
+.sw-row:first-child{border-top:0}

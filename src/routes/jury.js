@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { all, get, run } from '../db.js';
 import { dayAccess, requireUser } from '../auth.js';
 import { ah, bad, int, normHM, hm, toHM, str } from '../util.js';
-import { cellsOf, computeResults, loadConfig, loadFinals, loadRescues, loadScores, logEvent, SC_MAX, SC_MIN, teamStatus } from '../logic.js';
+import { cellsOf, computeResults, LEVELS, loadConfig, loadFinals, loadRescues, loadScores, logEvent, teamStatus, validValue } from '../logic.js';
 import { emit, subscribe } from '../hub.js';
 import { juryState, teamSheet } from '../state.js';
 import { loadTeam } from './admin.js';
@@ -100,21 +100,22 @@ juryRouter.post('/observers/:id/reject', requireUser, loadObserver, ah(async (re
 juryRouter.post('/teams/:id/correct', requireUser, loadTeam, ah(async (req, res) => {
   const t = req.team;
   const cfg = await loadConfig(t.day_id);
-  const criterionId = int(req.body.criterion_id), roleId = int(req.body.role_id), value = int(req.body.value);
+  const criterionId = int(req.body.criterion_id), roleId = int(req.body.role_id), value = int(req.body.value), person = int(req.body.person, 0);
   const reason = str(req.body.reason, 300);
   if (reason.length < 3) bad('Een correctie vraagt om een toelichting.');
-  if (value == null || value < SC_MIN || value > SC_MAX) bad(`De score moet tussen ${SC_MIN} en ${SC_MAX} liggen.`);
-  const cell = cellsOf(cfg).find((c) => c.crit.id === criterionId && c.role === roleId);
-  if (!cell) bad('Dit criterium geldt niet voor deze functie.');
-  const old = await get('SELECT value,note FROM scores WHERE team_id=? AND criterion_id=? AND role_id=?', [t.id, criterionId, roleId]);
+  const cell = cellsOf(cfg).find((c) => c.crit.id === criterionId && c.role === roleId && c.person === person);
+  if (!cell) bad('Dit beoordelingspunt bestaat niet voor deze functie of persoon.');
+  if (value == null || !validValue(cell.crit, value)) bad('Kies KO, O, V of G (bij een controlevraag: ja of nee).');
+  const old = await get('SELECT value,note FROM marks WHERE team_id=? AND criterion_id=? AND role_id=? AND person=?', [t.id, criterionId, roleId, person]);
   await run(
-    `INSERT INTO scores(team_id,criterion_id,role_id,value,note,observer_id,updated_at) VALUES(?,?,?,?,?,NULL,?)
-     ON CONFLICT(team_id,criterion_id,role_id) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at`,
-    [t.id, criterionId, roleId, value, old ? old.note : '', Date.now()]);
-  await run('INSERT INTO corrections(team_id,criterion_id,role_id,old_value,new_value,reason,user,at) VALUES(?,?,?,?,?,?,?,?)',
-    [t.id, criterionId, roleId, old ? old.value : null, value, reason, who(req), Date.now()]);
+    `INSERT INTO marks(team_id,criterion_id,role_id,person,value,note,observer_id,updated_at) VALUES(?,?,?,?,?,?,NULL,?)
+     ON CONFLICT(team_id,criterion_id,role_id,person) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at`,
+    [t.id, criterionId, roleId, person, value, old ? old.note : '', Date.now()]);
+  await run('INSERT INTO corrections(team_id,criterion_id,role_id,person,old_value,new_value,reason,user,at) VALUES(?,?,?,?,?,?,?,?,?)',
+    [t.id, criterionId, roleId, person, old ? old.value : null, value, reason, who(req), Date.now()]);
   const role = cfg.roles.find((r) => r.id === roleId);
-  await logEvent(t.day_id, 'CORRECTIE', 'v', `${t.name} · ${role.name} · ${cell.crit.name}: ${old ? old.value : '–'} → ${value} · “${reason}” · ${who(req)}`);
+  const lab = (v) => (v == null ? '–' : cell.crit.kind === 'check' ? (v === 1 ? 'ja' : 'nee') : (LEVELS.find((l) => l.points === v) || { short: v }).short);
+  await logEvent(t.day_id, 'CORRECTIE', 'v', `${t.name} · ${role.name}${role.persons.length > 1 ? ' ' + role.persons[person] : ''} · ${cell.crit.name.slice(0, 60)}: ${lab(old ? old.value : null)} → ${lab(value)} · “${reason}” · ${who(req)}`);
   emit(t.day_id);
   res.json({ ok: true });
 }));
@@ -217,18 +218,21 @@ juryRouter.get('/days/:dayId/export.csv', dayAccess, ah(async (req, res) => {
   const results = computeResults(cfg, scores, finals, Date.now(), resc);
   const q = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
   const mmss = (ms) => (ms == null ? '' : fmtMs(ms));
-  const head = ['Plek', 'Post', 'Status', 'Punten criteria', 'Bonus redtijd', 'Bonus speeltijd', 'Totaal', 'Speeltijd', 'Redtijd (laatste slachtoffer)', 'Redtijden per slachtoffer', ...cfg.roles.map((r) => `Totaal ${r.name}`)];
+  const lab = (crit, v) => (crit.kind === 'check' ? (v === 1 ? 'ja' : 'nee') : (LEVELS.find((l) => l.points === v) || { short: v }).short);
+  const cols = cfg.roles.flatMap((ro) => ro.persons.map((p, i) => ({ role: ro, person: i, label: `${ro.name} ${p}`.trim() })));
+  const head = ['Plek', 'Post', 'Status', 'Technisch totaal', 'Bonificatie technisch totaal', 'Compensatie niet opgeruimd materiaal', 'Bonificatie redtijd(en)', 'Totaal punten', 'Werktijd', 'Redtijden per slachtoffer', 'Incident meester'];
   const rows = [...results].sort((a, b) => (a.rank || 99) - (b.rank || 99) || a.id - b.id).map((r) => {
     const t = cfg.teams.find((x) => x.id === r.id);
-    return [r.rank || '', t.name, r.status, r.crit, r.red, r.sp, r.total, mmss(r.speelMs), mmss(r.redMs), r.redTimes.map(mmss).join(' / '), ...cfg.roles.map((ro) => r.roleSum[ro.id] || 0)];
+    return [r.rank || '', t.name, r.status, r.crit, r.techBonus, r.comp, r.red, r.total, mmss(r.speelMs), r.redTimes.map(mmss).join(' / '), r.incident === 1 ? 'ja' : r.incident === 2 ? 'nee' : ''];
   });
-  // detailregels
-  const detail = [['Post', 'Functie', 'Categorie', 'Criterium', 'Score', 'Toelichting']];
+  const detail = [['Post', 'Functie', 'Persoon', 'Categorie', 'Beoordelingspunt', 'Score', 'Toelichting']];
   const nameOf = Object.fromEntries(cfg.teams.map((t) => [t.id, t.name]));
-  cellsOf(cfg).forEach((c) => scores.filter((s) => s.criterion_id === c.crit.id && s.role_id === c.role).forEach((s) => {
-    detail.push([nameOf[s.team_id], cfg.roles.find((r) => r.id === c.role).name, c.cat.name, c.crit.name, s.value, s.note || '']);
+  cellsOf(cfg).forEach((c) => scores.filter((s) => s.criterion_id === c.crit.id && s.role_id === c.role && s.person === c.person).forEach((s) => {
+    const ro = cfg.roles.find((r) => r.id === c.role);
+    detail.push([nameOf[s.team_id], ro.name, ro.persons[c.person] || '', c.cat.name, c.crit.name, lab(c.crit, s.value), s.note || '']);
   }));
-  const csv = '﻿' + [head, ...rows, [], ...detail].map((r) => r.map(q).join(';')).join('\r\n');
+  void cols;
+  const csv = String.fromCharCode(0xFEFF) + [head, ...rows, [], ...detail].map((r) => r.map(q).join(";")).join(String.fromCharCode(13, 10));
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
   res.setHeader('Content-Disposition', `attachment; filename="uitslag-${req.dayId}.csv"`);
   res.send(csv);
