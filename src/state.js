@@ -119,7 +119,7 @@ export async function observerState(obs) {
   const future = cfg.teams.filter((t) => ['plan', 'ready'].includes(teamStatus(t, now, s)));
   const resc = await loadRescues(obs.day_id);
   const lite = (t) => t && ({
-    id: t.id, name: t.name, meld: t.meld, start: t.start, status: teamStatus(t, now, s), gemeld_at: t.gemeld_at, ready_at: t.ready_at,
+    id: t.id, name: t.name, meld: t.meld, start: t.start, status: teamStatus(t, now, s), gemeld_at: t.gemeld_at, ready_at: t.ready_at, code: t.code || 0,
     started_at: t.started_at, ended_at: t.ended_at, rescued_at: t.rescued_at, wrap_end: wrapEnd(t, s),
     victims: s.victims, rescued_n: resc.filter((x) => x.team_id === t.id).length || (t.rescued_at ? s.victims : 0),
   });

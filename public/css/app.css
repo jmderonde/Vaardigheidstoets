@@ -277,3 +277,5 @@ span.lvl{display:inline-grid;place-items:center;flex:none;width:42px;min-height:
 .cellv.lv-C{color:var(--ink2)}
 .sw-row{display:flex;align-items:center;gap:10px;padding:6px 0;border-top:1px solid var(--line2)}
 .sw-row:first-child{border-top:0}
+
+input[type=range]{padding:0;min-height:40px;accent-color:var(--cy);background:transparent;border:0}

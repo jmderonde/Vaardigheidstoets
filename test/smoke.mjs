@@ -187,6 +187,14 @@ await obs[1].c.post('/observer/finish', { team_id: t1 });
 r0 = await obs[5].c.put('/observer/score', { team_id: t1, criterion_id: aItem.id, role_id: aRole.id, person: 1, value: V, note: '', ts: Date.now() });
 assert.equal(r0.results[0].ok, true); // ook na afronden door de waarnemer
 ok('baanleider kan beoordelingen van alle functies en personen wijzigen, ook na afronden (wordt gelogd)');
+await obs[0].c.post(`/observer/team/${t1}/code`, { code: 1 }, 403);
+await obs[5].c.post(`/observer/team/${t1}/code`, { code: 7 }, 400);
+await obs[5].c.post(`/observer/team/${t1}/code`, { code: 2 });
+assert.equal((await jury.get(`/days/${dayId}/state`)).teams[0].code, 2);
+await obs[5].c.post(`/observer/team/${t1}/code`, { code: 0 });
+assert.equal((await obs[5].c.get('/observer/state')).team.code, 0);
+await obs[5].c.post(`/observer/team/${teamIds[1]}/code`, { code: 1 }, 409);
+ok('baanleider stelt de incidentcode (0-3) in tijdens de inzet; anderen niet; niet voor ploegen die niet spelen');
 
 await wait(1200);
 await jury.post(`/teams/${t1}/action`, { action: 'rescued' });

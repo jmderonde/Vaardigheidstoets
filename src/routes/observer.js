@@ -149,6 +149,24 @@ observerRouter.post('/observer/team/:id/mark', obsAuth, ah(async (req, res) => {
   res.json({ ok: true });
 }));
 
+// Incidentcode (0-3): de baanleider zet die tijdens de inzet met een schuifje.
+observerRouter.post('/observer/team/:id/code', obsAuth, ah(async (req, res) => {
+  if (staffOf(req.obs) !== 'baanleider') bad('Alleen de baanleider mag de incidentcode instellen.', 403);
+  const t = await get('SELECT * FROM teams WHERE id=? AND day_id=?', [int(req.params.id), req.obs.day_id]);
+  if (!t) bad('Ploeg niet gevonden', 404);
+  const code = int(req.body.code);
+  if (code == null || code < 0 || code > 3) bad('De incidentcode is 0, 1, 2 of 3.');
+  const cfg = await loadConfig(req.obs.day_id);
+  if (cfg.day.phase === 'locked') bad('De uitslag is vergrendeld.', 409);
+  if (!['run', 'wrap'].includes(teamStatus(t, Date.now(), cfg.settings))) bad('De incidentcode kan alleen tijdens de inzet en de afrondtijd worden ingesteld.', 409);
+  if ((t.code || 0) !== code) {
+    await run('UPDATE teams SET code=? WHERE id=?', [code, t.id]);
+    await logEvent(t.day_id, 'INCIDENTCODE', 'v', `${t.name}: incidentcode ${t.code || 0} → ${code}${code === 0 ? ' (incident meester)' : ' (niet meester; geen compensatie)'} · ${req.obs.name} (baanleider)`);
+    emit(t.day_id);
+  }
+  res.json({ ok: true });
+}));
+
 observerRouter.post('/observer/team/:id/action', obsAuth, ah(async (req, res) => {
   if (staffOf(req.obs) !== 'baanleider') bad('Alleen de baanleider mag de inzet bedienen.', 403);
   const t = await get('SELECT * FROM teams WHERE id=? AND day_id=?', [int(req.params.id), req.obs.day_id]);

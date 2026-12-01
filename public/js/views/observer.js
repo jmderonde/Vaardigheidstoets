@@ -165,7 +165,11 @@ export async function observerView(root) {
         ${run ? `<button class="btn pri big" data-bact="rescued" data-tid="${t.id}" ${all ? 'disabled' : ''}>${all ? '✓ ' + (V > 1 ? 'Alle slachtoffers bevrijd' : 'Slachtoffer bevrijd') : V > 1 ? `Slachtoffer bevrijd (${rn + 1} van ${V})` : 'Slachtoffer bevrijd'}</button>
           <button class="btn dng big" data-bact="end" data-tid="${t.id}">■ Einde inzet</button>
           ${rn ? `<button class="btn sm" data-bact="unrescue" data-tid="${t.id}" style="margin-top:8px">Laatste bevrijding ongedaan maken</button>` : ''}`
-          : '<p class="ink2">De inzet is afgelopen. Beoordelingen kunnen nog aangepast worden zolang de afrondtijd loopt.</p>'}</section>`;
+          : '<p class="ink2">De inzet is afgelopen. Beoordelingen kunnen nog aangepast worden zolang de afrondtijd loopt.</p>'}
+        <div style="margin-top:16px"><div class="biglabel">Incidentcode</div>
+         <input type="range" min="0" max="3" step="1" value="${t.code || 0}" data-code="${t.id}" aria-label="Incidentcode" style="margin-top:6px">
+         <div class="row sp mono" style="padding:0 4px;color:var(--ink2)"><span>0</span><span>1</span><span>2</span><span>3</span></div>
+         <div class="hint" data-codelbl>${(t.code || 0) === 0 ? 'Code 0: incident meester' : `Code ${t.code}: incident niet meester (geen compensatie voor afbouw)`}</div></div></section>`;
     } else if (n) {
       card = `<section class="p center" style="margin-top:14px"><h2 style="justify-content:center"><span>Volgende ploeg</span></h2><div class="nm">${esc(n.name)}</div>
         <div class="row" style="justify-content:center;margin:8px 0"><span class="chip"><i class="dot ${n.gemeld_at ? '' : 'm'}"></i>${n.gemeld_at ? 'Aanwezig' : 'Nog niet aanwezig'}</span><span class="chip"><i class="dot ${n.ready_at ? 'w' : 'm'}"></i>${n.ready_at ? 'Klaar' : 'Niet klaar'}</span></div>
@@ -336,6 +340,8 @@ export async function observerView(root) {
     } catch (err) { fail(err); }
   });
   root.addEventListener('input', (e) => {
+    const rg = e.target.closest('[data-code]');
+    if (rg) { const v = +rg.value, l = $('[data-codelbl]', root); if (l) l.textContent = v === 0 ? 'Code 0: incident meester' : `Code ${v}: incident niet meester (geen compensatie voor afbouw)`; return; }
     const ta = e.target.closest('[data-note]');
     if (!ta) return;
     const id = +ta.dataset.note, p = +ta.dataset.p, sc = curScores(), key = mk(id, p);
@@ -347,6 +353,12 @@ export async function observerView(root) {
     if (S.mode === 'scoring') { const f = $('.obsfoot', root); if (f) f.outerHTML = footer(); }
     const nb = root.querySelector('[data-nav="1"]');
     if (nb && it && mode === 'card') nb.disabled = !(itemState(it) === 'ok' || (it.comp && itemState(it) === 'open'));
+  });
+
+  root.addEventListener('change', async (e) => {
+    const rg = e.target.closest('[data-code]');
+    if (!rg) return;
+    try { await api('POST', `/observer/team/${rg.dataset.code}/code`, { code: +rg.value }, H); toast('Incidentcode ' + rg.value, 'ok'); await load(); } catch (err) { fail(err); await load(); }
   });
 
   /* ---------- realtime ---------- */
