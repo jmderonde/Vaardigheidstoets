@@ -62,11 +62,12 @@ ok('beheerder logt in; foutief wachtwoord en anonieme toegang worden geweigerd')
 console.log('Wedstrijddag inrichten (ABWC-lijst)');
 const { id: dayId } = await admin.post('/days', { title: 'Testdag', date: '2026-11-28', place: 'Testpost' });
 let cfg = await admin.get(`/days/${dayId}/config`);
-assert.deepEqual(cfg.roles.map((r) => r.persons.length), [1, 2, 2, 1, 1]);
+assert.deepEqual(cfg.roles.map((r) => r.persons.length), [1, 2, 2, 1]);
+assert.ok(!cfg.roles.some((r) => r.name === 'Meldkamer'));
 assert.deepEqual(cfg.roles[1].persons, ['111', '112']);
 const activeCats = cfg.categories.filter((c) => c.active).map((c) => c.short);
 assert.ok(!activeCats.includes('Kerntaak THV') && !activeCats.includes('Meldkamer') && activeCats.includes('Kerntaak brand'));
-ok('sjabloon: 5 functies met personen (Bev, 111/112, 113/114, 119); alleen kerntaak brand staat standaard aan');
+ok('sjabloon: 4 functies met personen (Bev, 111/112, 113/114, 119), geen meldkamer-functie; alleen kerntaak brand staat standaard aan');
 const roles = cfg.roles;
 
 const teamIds = [];
@@ -76,6 +77,33 @@ await jury.post('/login', { email: 'jury@example.com', password: 'langgenoeg1' }
 await jury.post('/days', { title: 'x' }, 403);
 await jury.patch(`/days/${dayId}`, { settings: { victims: 2 } }, 403);
 ok('jurylid kan geen dagen aanmaken of instellingen wijzigen');
+
+console.log('Gebruikers: extra beheerder en pool van juryleden');
+await jury.get('/users', 403);
+const users0 = await admin.get('/users');
+assert.ok(users0.users.some((u) => u.role === 'jury' && u.email === 'jury@example.com'));
+await admin.post('/users', { email: 'jury@example.com', password: 'langgenoeg1', role: 'jury' }, 409);
+await admin.post('/users', { email: 'kort@example.com', password: 'kort', role: 'admin' }, 400);
+const adm2 = await admin.post('/users', { email: 'beheer2@example.com', name: 'Tweede beheerder', password: 'wachtwoord456', role: 'admin' });
+const admin2 = new Client();
+await admin2.post('/login', { email: 'beheer2@example.com', password: 'wachtwoord456' });
+assert.equal((await admin2.get('/users')).users.filter((u) => u.role === 'admin').length, 2);
+const pool1 = (await admin.post('/users', { email: 'pool1@example.com', name: 'Poollid', password: 'poolwachtwoord1', role: 'jury' })).id;
+await admin2.del(`/users/${adm2.id}`, 409); // jezelf verwijderen kan niet
+await admin.patch(`/users/${adm2.id}`, { role: 'jury' }); // demoveren mag zolang er een beheerder over is
+await admin.patch(`/users/${adm2.id}`, { role: 'admin' });
+const firstAdmin = (await admin.get('/me')).user.id;
+await admin.del(`/users/${firstAdmin}`, 409);
+await admin.patch(`/users/${firstAdmin}`, { role: 'jury' }, 409);
+cfg = await admin.get(`/days/${dayId}/config`);
+assert.ok(cfg.pool.some((u) => u.id === pool1) && !cfg.pool.some((u) => u.email === 'beheer2@example.com'));
+await admin.post(`/days/${dayId}/jury`, { user_id: pool1 });
+assert.ok((await admin.get(`/days/${dayId}/config`)).jury.some((u) => u.id === pool1));
+await admin.del(`/days/${dayId}/jury/${pool1}`);
+assert.ok(!(await admin.get(`/days/${dayId}/config`)).jury.some((u) => u.id === pool1));
+await admin.del(`/users/${pool1}`);
+await admin.del(`/users/${adm2.id}`);
+ok('extra beheerder aanmaken; pool van juryleden; per wedstrijddag selecteren; de laatste beheerder en jezelf zijn beschermd');
 
 console.log('Selecteren welke punten beoordeeld worden');
 const thv = cfg.categories.find((c) => c.short === 'Kerntaak THV');
@@ -196,6 +224,20 @@ assert.equal((await obs[5].c.get('/observer/state')).team.code, 0);
 await obs[5].c.post(`/observer/team/${teamIds[1]}/code`, { code: 1 }, 409);
 ok('baanleider stelt de incidentcode (0-3) in tijdens de inzet; anderen niet; niet voor ploegen die niet spelen');
 
+// Checklist meldkamer: alleen de baanleider, geen punten
+let bs2 = await obs[5].c.get('/observer/state');
+assert.equal(bs2.checklist.length, 12);
+assert.ok(bs2.checklist.every((c) => !c.done));
+await obs[0].c.post(`/observer/team/${t1}/check`, { index: 0, done: true }, 403);
+await obs[5].c.post(`/observer/team/${t1}/check`, { index: 99, done: true }, 400);
+await obs[5].c.post(`/observer/team/${t1}/check`, { index: 0, done: true });
+await obs[5].c.post(`/observer/team/${t1}/check`, { index: 3, done: true });
+await obs[5].c.post(`/observer/team/${t1}/check`, { index: 3, done: false });
+bs2 = await obs[5].c.get('/observer/state');
+assert.deepEqual(bs2.checklist.filter((c) => c.done).map((c) => c.idx), [0]);
+await obs[5].c.post(`/observer/team/${teamIds[1]}/check`, { index: 1, done: true }, 409);
+ok('checklist meldkamer: alleen de baanleider vinkt af, tijdens de inzet; geen invloed op de punten');
+
 await wait(1200);
 await jury.post(`/teams/${t1}/action`, { action: 'rescued' });
 await wait(300);
@@ -251,6 +293,7 @@ const sheet = await jury.get(`/teams/${t1}/sheet`);
 assert.equal(sheet.verz.columns.length, 6); // Bev, 111, 112, 113, 114, 119
 assert.equal(sheet.verz.columns.find((c) => c.label === 'Bev').K, 1);
 assert.equal(sheet.verz.compN, 1);
+assert.equal(sheet.checklist.filter((c) => c.done).length, 1);
 ok('verzamelstaat per persoon (Bev, 111, 112, 113, 114, 119) met aantallen KO/O/V/G');
 
 const shiftRes = await jury.post(`/days/${dayId}/shift`, { minutes: 10 });

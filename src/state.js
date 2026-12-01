@@ -1,6 +1,6 @@
 // Samenstellen van de momentopnames die de schermen ophalen.
 import { all, get } from './db.js';
-import { activeTeam, cellsOf, computeResults, loadConfig, loadFinals, loadRescues, loadScores, progressFor, teamStatus, wrapEnd, LEVELS, NOTE_POINTS, parseTable } from './logic.js';
+import { activeTeam, cellsOf, computeResults, loadConfig, loadFinals, loadRescues, loadScores, progressFor, teamStatus, wrapEnd, LEVELS, NOTE_POINTS, parseTable, checklistOf } from './logic.js';
 
 const ONLINE_MS = 30000;
 
@@ -100,6 +100,7 @@ export async function teamSheet(teamId) {
     settings: { compPoints: cfg.settings.compPoints, victims: cfg.settings.victims }, levels: LEVELS, notePoints: NOTE_POINTS,
     roles: activeRoles(cfg), categories: cfg.categories.filter((c) => c.active), cells: mine, roleSum: r.roleSum,
     catAvg: r.catAvg, allAvg: avg, corrections, ranked: done.length, verz: verzamelstaat(cfg, r),
+    checklist: await (async () => { const rows = await all('SELECT idx,done FROM checks WHERE team_id=?', [teamId]); const m = new Map(rows.map((x) => [x.idx, x.done])); return checklistOf(cfg.settings).map((text, i) => ({ idx: i, text, done: !!m.get(i) })); })(),
   };
 }
 
@@ -148,6 +149,11 @@ export async function observerState(obs) {
           finished: fin.some((f) => f.role_id === role.id), criteria: criteriaOfRole(cfg, role.id), scores: marksMap(mine),
         };
       });
+    }
+    if (act) {
+      const rows = await all('SELECT idx,done FROM checks WHERE team_id=?', [act.id]);
+      const m = new Map(rows.map((r) => [r.idx, r.done]));
+      out.checklist = checklistOf(s).map((text, i) => ({ idx: i, text, done: !!m.get(i) }));
     }
     return out;
   }

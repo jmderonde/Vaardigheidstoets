@@ -28,6 +28,7 @@ adminRouter.post('/days', requireAdmin, ah(async (req, res) => {
 adminRouter.get('/days/:dayId/config', dayAccess, ah(async (req, res) => {
   const cfg = await loadConfig(req.dayId);
   const jury = await all('SELECT u.id,u.email,u.name FROM users u JOIN day_jury j ON j.user_id=u.id WHERE j.day_id=? ORDER BY u.name,u.email', [req.dayId]);
+  const pool = req.user.role === 'admin' ? await all("SELECT id,email,name FROM users WHERE role='jury' ORDER BY name,email") : [];
   const base = baseUrl(req);
   const { day } = cfg;
   res.json({
@@ -35,7 +36,7 @@ adminRouter.get('/days/:dayId/config', dayAccess, ah(async (req, res) => {
     settings: cfg.settings, defaults: { ...DEFAULT_SETTINGS, techTable: defaultTechTable(), redTable: defaultRedTable() },
     roles: cfg.roles, categories: cfg.categories,
     teams: cfg.teams.map((t) => ({ id: t.id, name: t.name, sort: t.sort, meld: t.meld, start: t.start, started: !!t.started_at, out: !!t.out })),
-    jury, joinUrl: `${base}/join?code=${day.join_code}`, displayUrl: `${base}/display/${day.display_key}`,
+    jury, pool, joinUrl: `${base}/join?code=${day.join_code}`, displayUrl: `${base}/display/${day.display_key}`,
   });
 }));
 
@@ -49,6 +50,11 @@ adminRouter.patch('/days/:dayId', requireAdmin, dayAccess, ah(async (req, res) =
     settings.maxSpeelMin = num(s.maxSpeelMin, 1, 240, settings.maxSpeelMin);
     settings.wrapMin = num(s.wrapMin, 0, 60, settings.wrapMin);
     settings.compPoints = num(s.compPoints, 0, 50, settings.compPoints);
+    if (typeof s.checklist === 'string' && s.checklist.trim() !== String(settings.checklist).trim()) {
+      const begun = await get('SELECT COUNT(*) AS n FROM teams WHERE day_id=? AND started_at IS NOT NULL', [req.dayId]);
+      if (begun.n) bad('De checklist kan niet meer gewijzigd worden: de wedstrijd is al begonnen.', 409);
+      settings.checklist = s.checklist.split(/\r?\n/).map((x) => str(x, 160)).filter(Boolean).slice(0, 40).join('\n');
+    }
     for (const key of ['techTable', 'redTable']) {
       if (typeof s[key] !== 'string') continue;
       try { if (!parseTable(s[key]).length) throw new Error('De tabel is leeg.'); } catch (e) { bad((key === 'techTable' ? 'Bonificatie technisch totaal' : 'Bonificatie redtijd') + ': ' + e.message); }
@@ -80,6 +86,7 @@ adminRouter.delete('/days/:dayId', requireAdmin, dayAccess, ah(async (req, res) 
   await run(`DELETE FROM scores WHERE team_id IN ${T}`, [id]);
   await run(`DELETE FROM finals WHERE team_id IN ${T}`, [id]);
   await run(`DELETE FROM rescues WHERE team_id IN ${T}`, [id]);
+  await run(`DELETE FROM checks WHERE team_id IN ${T}`, [id]);
   await run(`DELETE FROM corrections WHERE team_id IN ${T}`, [id]);
   await run('DELETE FROM criterion_roles WHERE criterion_id IN (SELECT id FROM criteria WHERE day_id=?)', [id]);
   for (const t of ['criteria', 'categories', 'roles', 'observers', 'events', 'teams']) await run(`DELETE FROM ${t} WHERE day_id=?`, [id]);
@@ -148,6 +155,13 @@ adminRouter.delete('/teams/:id', requireAdmin, loadTeam, ah(async (req, res) => 
 
 /* ---------- juryleden ---------- */
 adminRouter.post('/days/:dayId/jury', requireAdmin, dayAccess, ah(async (req, res) => {
+  if (req.body.user_id) { // een lid uit de pool selecteren voor deze dag
+    const pick = await get('SELECT id,role FROM users WHERE id=?', [Number(req.body.user_id)]);
+    if (!pick) bad('Gebruiker niet gevonden', 404);
+    if (pick.role === 'admin') bad('Een beheerder heeft al toegang tot alle wedstrijddagen.');
+    await run('INSERT OR IGNORE INTO day_jury(day_id,user_id) VALUES(?,?)', [req.dayId, pick.id]);
+    return res.json({ ok: true });
+  }
   const email = str(req.body.email, 120).toLowerCase();
   const name = str(req.body.name, 80);
   const password = String(req.body.password || '');

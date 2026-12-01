@@ -58,6 +58,7 @@ export async function reportView(root, [dayId, teamId]) {
      <tr style="font-weight:700"><td>Totaal aantal punten</td><td style="text-align:right">${fmtN(V.total)}</td></tr></tbody></table>
     <p style="margin-top:12px;font-weight:700">${V.code === 0 ? '**** Het incident meester ****' : `**** Incident niet meester (code ${V.code}) ****`}${t.rescued_n < t.victims ? '<br>**** NIET alle slachtoffers gered ****' : ''}</p>
 
+    ${d.checklist && d.checklist.length ? `<h2>Checklist meldkamer (geen punten)</h2><table><tbody>${d.checklist.map((c) => `<tr><td>${c.done ? '✓ wel gedaan' : '✗ niet gedaan'}</td><td${c.done ? '' : ' style="text-decoration:line-through"'}>${esc(c.text)}</td></tr>`).join('')}</tbody></table>` : ''}
     <h2>Gemiddelde score per onderdeel</h2><p style="color:#555;font-size:12px;margin:0 0 6px">Balk = deze ploeg (gemiddelde punten, V = 6, G = 10), oranje streep = gemiddelde van alle ploegen.</p><table>${bars}</table>
 
     ${notes.length ? `<h2>Toelichting op KO, O en G en opmerkingen</h2><table><thead><tr><th style="text-align:left">Functie</th><th style="text-align:left">Beoordelingspunt</th><th>Score</th><th style="text-align:left">Toelichting</th></tr></thead><tbody>${notes.map((n) => `<tr><td>${esc(n.role)}${n.who ? ' ' + esc(n.who) : ''}</td><td>${esc(n.crit)}</td><td style="text-align:center"><b>${esc(n.level)}</b></td><td>${esc(n.note)}</td></tr>`).join('')}</tbody></table>` : ''}

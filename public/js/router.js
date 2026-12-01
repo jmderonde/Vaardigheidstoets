@@ -56,7 +56,7 @@ window.addEventListener('popstate', render);
 export const header = (user, extra = '') => `
  <header class="top">
   <a class="brand" href="/" data-link><span class="logo"></span><span><b>Vaardigheidstoets</b><small>${user ? (user.role === 'admin' ? 'Beheerder' : 'Jury') + ' · ' + (user.name || user.email) : 'Brandweer'}</small></span></a>
-  <div class="top-r">${extra}${user ? '<a class="btn sm" href="/days" data-link>Wedstrijddagen</a><button class="btn sm" data-logout>Uitloggen</button>' : ''}</div>
+  <div class="top-r">${extra}${user && user.role === 'admin' ? '<a class="btn sm" href="/admin/users" data-link>Gebruikers</a>' : ''}${user ? '<a class="btn sm" href="/days" data-link>Wedstrijddagen</a><button class="btn sm" data-logout>Uitloggen</button>' : ''}</div>
  </header>`;
 
 export function wireLogout(el) {

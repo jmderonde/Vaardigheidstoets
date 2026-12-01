@@ -179,14 +179,23 @@ export async function observerView(root) {
     } else {
       card = '<section class="p center" style="margin-top:14px"><h2 style="justify-content:center"><span>Geen ploegen meer</span></h2><p class="ink2">Alle ploegen zijn gespeeld of vervallen.</p></section>';
     }
-    if (!t || !S.baan.length) return card;
+    const chk = t && S.checklist && S.checklist.length ? checklist() : '';
+    if (!t || !S.baan.length) return card + chk;
     if (baanRole == null || !S.baan.some((r) => r.id === baanRole)) baanRole = S.baan[0].id;
     const r = curRole();
-    return `${card}<section class="p" style="margin-top:14px"><h2><span>Beoordelingen aanpassen</span></h2>
+    return `${card}${chk}<section class="p" style="margin-top:14px"><h2><span>Beoordelingen aanpassen</span></h2>
       <p class="hint" style="margin-top:0">Je kunt de beoordelingen van alle functies van de lopende ploeg wijzigen, bijvoorbeeld als een waarnemer problemen heeft. Wijzigingen worden gelogd.</p>
       <div class="seg" style="width:100%">${S.baan.map((x) => `<button class="${x.id === r.id ? 'on' : ''}" data-brole="${x.id}">${esc(x.name)} <span class="mono">${x.done}/${x.total}</span></button>`).join('')}</div>
       <div class="hint" style="margin:8px 0 0">${r.observer ? `<i class="dot ${r.observer.online ? '' : 'm'}" style="margin-right:6px"></i>${esc(r.observer.name)} · ${r.observer.online ? 'online' : 'offline'}` : '<span style="color:var(--bad)">Geen waarnemer gekoppeld aan deze functie</span>'}${r.finished ? ' · afgerond door waarnemer' : ''}</div></section>${legend()}${list(windowOpen())}`;
   }
+
+  // Checklist meldkamer (door de organisatie gespeeld): afvinken wat gedaan is. Geen punten.
+  const checklist = () => {
+    const n = S.checklist.filter((c) => c.done).length;
+    return `<section class="p" style="margin-top:14px"><h2><span>Checklist meldkamer</span><span class="mono mut">${n}/${S.checklist.length}</span></h2>
+      <p class="hint" style="margin-top:0">Vink af wat de meldkamer (organisatie) heeft gedaan of wat de ploeg heeft doorgegeven. Hier worden geen punten voor gegeven.</p>
+      ${S.checklist.map((c) => `<button class="chk ${c.done ? 'on' : ''}" data-chk="${c.idx}" data-tid="${S.team.id}" data-done="${c.done ? 0 : 1}" aria-pressed="${c.done}"><span class="box">${c.done ? '✓' : ''}</span><span>${esc(c.text)}</span></button>`).join('')}</section>`;
+  };
 
   /* ----- waarnemer ----- */
   const legend = () => `<details class="p" style="margin-top:14px"><summary style="cursor:pointer;font-weight:600">Betekenis van KO, O, V en G</summary>
@@ -321,6 +330,9 @@ export async function observerView(root) {
       if (d.finish !== undefined) {
         if (!(await confirmBox('Beoordeling afronden', 'Na afronden kun je je scores niet meer wijzigen. Compensatievragen die je leeg liet, krijgen compensatiepunten.', 'Afronden'))) return;
         S.finished = true; enqueue({ type: 'finish', team_id: S.team.id }); draw(); return;
+      }
+      if (d.chk !== undefined) {
+        await api('POST', `/observer/team/${d.tid}/check`, { index: +d.chk, done: d.done === '1' }, H); await load(); return;
       }
       if (d.mark) {
         await api('POST', `/observer/team/${d.tid}/mark`, { what: d.mark, on: d.on === '1' }, H); await load(); return;

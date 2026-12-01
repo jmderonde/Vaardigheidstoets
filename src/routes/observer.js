@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { all, get, run } from '../db.js';
 import { limit } from '../auth.js';
 import { ah, bad, int, rid, str } from '../util.js';
-import { cellsOf, LEVELS, loadConfig, logEvent, NOTE_POINTS, parseSettings, teamStatus, validValue } from '../logic.js';
+import { cellsOf, checklistOf, LEVELS, loadConfig, logEvent, NOTE_POINTS, parseSettings, teamStatus, validValue } from '../logic.js';
 import { emit, subscribe } from '../hub.js';
 import { observerState } from '../state.js';
 import { BAAN_ACTIONS, performTeamAction } from '../actions.js';
@@ -145,6 +145,22 @@ observerRouter.post('/observer/team/:id/mark', obsAuth, ah(async (req, res) => {
   const what = req.body.what === 'ready' ? 'ready' : 'gemeld';
   if (what === 'ready' && staff !== 'baanleider') bad('Alleen de baanleider markeert een ploeg als klaar om te starten.', 403);
   await performTeamAction(t, what, { on: req.body.on !== false }, `${req.obs.name} (${staff === 'baanleider' ? 'baanleider' : 'coördinator'})`);
+  emit(t.day_id);
+  res.json({ ok: true });
+}));
+
+// Checklist meldkamer: de baanleider vinkt af wat de organisatie (als meldkamer) heeft gedaan. Geen punten.
+observerRouter.post('/observer/team/:id/check', obsAuth, ah(async (req, res) => {
+  if (staffOf(req.obs) !== 'baanleider') bad('Alleen de baanleider mag de checklist bijhouden.', 403);
+  const t = await get('SELECT * FROM teams WHERE id=? AND day_id=?', [int(req.params.id), req.obs.day_id]);
+  if (!t) bad('Ploeg niet gevonden', 404);
+  const cfg = await loadConfig(req.obs.day_id);
+  const items = checklistOf(cfg.settings);
+  const idx = int(req.body.index);
+  if (idx == null || idx < 0 || idx >= items.length) bad('Onbekend punt op de checklist.');
+  if (cfg.day.phase === 'locked') bad('De uitslag is vergrendeld.', 409);
+  if (!['run', 'wrap'].includes(teamStatus(t, Date.now(), cfg.settings))) bad('De checklist kan alleen tijdens de inzet en de afrondtijd worden ingevuld.', 409);
+  await run('INSERT INTO checks(team_id,idx,done,at) VALUES(?,?,?,?) ON CONFLICT(team_id,idx) DO UPDATE SET done=excluded.done,at=excluded.at', [t.id, idx, req.body.done === false ? 0 : 1, Date.now()]);
   emit(t.day_id);
   res.json({ ok: true });
 }));

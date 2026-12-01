@@ -39,6 +39,9 @@ export async function setupView(root, [dayId]) {
       <label class="f">Afrondtijd waarnemers (min)<input name="wrapMin" type="number" min="0" max="60" value="${s.wrapMin}"></label>
       <label class="f">Compensatiepunten per niet-beoordeelde compensatievraag<input name="compPoints" type="number" min="0" max="50" value="${s.compPoints}"></label></div>
       <p class="hint">Scores: KO −15 · O 3 · V 6 (norm) · G 10. Toelichting is verplicht bij KO, O en G. Redtijd en bonus worden <b>per slachtoffer</b> bepaald; het aantal slachtoffers staat vast zodra de eerste inzet start. Een volgende inzet kan pas starten als de afrondtijd van de vorige voorbij is. Bij gelijke stand wint de minste werktijd.</p>
+      <h3>Checklist meldkamer (baanleider)</h3>
+      <label class="f">Eén punt per regel<textarea name="checklist" rows="8" spellcheck="false" ${started() ? 'disabled' : ''}>${esc(s.checklist)}</textarea></label>
+      <p class="hint">De meldkamer wordt door de organisatie gespeeld en niet beoordeeld. De baanleider vinkt deze punten per ploeg af op zijn scherm; er zijn geen punten mee te verdienen.</p>
       <h3>Bonificatietabellen (rekenmodel ABWC)</h3>
       <div class="grid"><div class="c6"><label class="f">Bonificatie technisch totaal<textarea name="techTable" rows="10" spellcheck="false" style="font:13px var(--mono)">${esc(s.techTable)}</textarea></label>
         <p class="hint">Eén klasse per regel: <span class="mono">van-tot=punten</span>. Onder de eerste klasse volgt geen bonificatie; boven de laatste klasse 20% van de bovengrens (per 25 punten).</p><button type="button" class="btn sm" data-reset="techTable">Standaard herstellen</button></div>
@@ -58,12 +61,15 @@ export async function setupView(root, [dayId]) {
       <td class="n" style="white-space:nowrap"><button class="btn sm" data-up="${t.id}" ${i === 0 || t.started || cfg.teams[i - 1].started ? 'disabled' : ''} aria-label="Eerder">↑</button> <button class="btn sm" data-down="${t.id}" ${i === cfg.teams.length - 1 || t.started || cfg.teams[i + 1].started ? 'disabled' : ''} aria-label="Later">↓</button> <button class="btn sm dng" data-del="${t.id}" ${t.started ? 'disabled' : ''} aria-label="Verwijder">✕</button></td></tr>`).join('')}</tbody></table>
     ${cfg.teams.length < 10 ? `<form id="tf" class="row" style="margin-top:12px"><input name="name" placeholder="Naam van de post" required style="max-width:260px"><input class="tm" name="meld" placeholder="meld" maxlength="5"><input class="tm" name="start" placeholder="start" maxlength="5"><button class="btn pri">+ Ploeg toevoegen</button></form>` : '<p class="hint">Het maximum van 10 ploegen is bereikt.</p>'}</section>`;
 
-  /* ----- juryleden ----- */
-  const jury = () => `<section class="p"><h2><span>Juryleden van deze dag</span></h2>
-    ${cfg.jury.length ? `<table><tbody>${cfg.jury.map((u) => `<tr><td><b>${esc(u.name || '')}</b><div class="hint">${esc(u.email)}</div></td><td class="n"><button class="btn sm" data-pw="${u.id}" data-mail="${esc(u.email)}">Wachtwoord instellen</button> <button class="btn sm dng" data-rm="${u.id}">Verwijderen</button></td></tr>`).join('')}</tbody></table>` : '<p class="ink2">Nog geen juryleden gekoppeld.</p>'}
-    <h3>Jurylid toevoegen</h3><form id="jf" class="fg"><label class="f">Naam<input name="name"></label><label class="f">E-mailadres<input name="email" type="email" required></label>
-     <label class="f">Wachtwoord (min. 8 tekens)<input name="password" type="text" autocomplete="off"></label><div style="align-self:end"><button class="btn pri">Toevoegen</button></div></form>
-    <p class="hint">Heeft iemand al een account (van een andere wedstrijddag), laat het wachtwoord dan leeg. Juryleden kunnen tegelijk in de console werken.</p></section>`;
+  /* ----- juryleden: selecteren uit de pool ----- */
+  const jury = () => {
+    const chosen = new Set(cfg.jury.map((u) => u.id));
+    return `<section class="p"><h2><span>Juryleden voor deze dag</span><a class="btn sm" href="/admin/users" data-link>Pool beheren</a></h2>
+      <p class="hint" style="margin-top:0">Selecteer wie van de pool meedoet aan deze wedstrijddag. Juryleden kunnen tegelijk in de console werken. Beheerders hebben altijd toegang.</p>
+      ${cfg.pool.length ? cfg.pool.map((u) => `<label class="sw-row" style="cursor:pointer"><input type="checkbox" data-pick="${u.id}" ${chosen.has(u.id) ? 'checked' : ''}><span><b>${esc(u.name || '')}</b><span class="hint" style="margin-left:8px">${esc(u.email)}</span></span></label>`).join('') : '<p class="ink2">De pool is nog leeg. Voeg juryleden toe via <a href="/admin/users" data-link>Pool beheren</a>.</p>'}
+      <h3>Nieuw jurylid (komt in de pool en doet mee aan deze dag)</h3><form id="jf" class="fg"><label class="f">Naam<input name="name"></label><label class="f">E-mailadres<input name="email" type="email" required></label>
+       <label class="f">Wachtwoord (min. 8 tekens)<input name="password" type="text" autocomplete="off"></label><div style="align-self:end"><button class="btn pri">Toevoegen</button></div></form></section>`;
+  };
 
   /* ----- beoordeling: welke punten worden beoordeeld ----- */
   const lock = () => (started() ? 'disabled' : '');
@@ -76,7 +82,7 @@ export async function setupView(root, [dayId]) {
     })));
     return out;
   };
-  const chips = [['Kerntaak brand', 'Kerntaak 1: Brand'], ['Kerntaak THV', 'Kerntaak 2: Technische hulpverlening'], ['Kerntaak gevaarlijke stoffen', 'Kerntaak 3: Gevaarlijke stoffen'], ['Meldkamer', 'Controlelijst meldkamer']];
+  const chips = [['Kerntaak brand', 'Kerntaak 1: Brand'], ['Kerntaak THV', 'Kerntaak 2: Technische hulpverlening'], ['Kerntaak gevaarlijke stoffen', 'Kerntaak 3: Gevaarlijke stoffen']];
   const criteria = () => {
     const cells = scoredCells();
     const totalCells = Object.values(cells).reduce((a, b) => a + b, 0);
@@ -126,7 +132,7 @@ export async function setupView(root, [dayId]) {
         e.preventDefault();
         const f = Object.fromEntries(new FormData(e.target));
         await api('PATCH', `/days/${dayId}`, { title: f.title, date: f.date, place: f.place, trophy: f.trophy,
-          settings: { maxSpeelMin: f.maxSpeelMin, wrapMin: f.wrapMin, compPoints: f.compPoints, victims: f.victims, techTable: f.techTable, redTable: f.redTable } });
+          settings: { maxSpeelMin: f.maxSpeelMin, wrapMin: f.wrapMin, compPoints: f.compPoints, victims: f.victims, techTable: f.techTable, redTable: f.redTable, checklist: f.checklist } });
         toast('Opgeslagen', 'ok'); await reload();
       });
       $('#del', root).onclick = act(async () => {
@@ -154,16 +160,12 @@ export async function setupView(root, [dayId]) {
       if (tf) tf.onsubmit = act(async (e) => { e.preventDefault(); await api('POST', `/days/${dayId}/teams`, Object.fromEntries(new FormData(tf))); await reload(); });
     },
     jury() {
+      $$('[data-pick]', root).forEach((i) => (i.onchange = act(async () => {
+        if (i.checked) await api('POST', `/days/${dayId}/jury`, { user_id: +i.dataset.pick });
+        else await api('DELETE', `/days/${dayId}/jury/${i.dataset.pick}`);
+        await reload();
+      })));
       $('#jf', root).onsubmit = act(async (e) => { e.preventDefault(); await api('POST', `/days/${dayId}/jury`, Object.fromEntries(new FormData(e.target))); toast('Jurylid opgeslagen', 'ok'); await reload(); });
-      $$('[data-rm]', root).forEach((b) => (b.onclick = act(async () => {
-        if (!(await confirmBox('Jurylid verwijderen', 'Dit jurylid heeft daarna geen toegang meer tot deze wedstrijddag.', 'Verwijderen', true))) return;
-        await api('DELETE', `/days/${dayId}/jury/${b.dataset.rm}`); await reload();
-      })));
-      $$('[data-pw]', root).forEach((b) => (b.onclick = act(async () => {
-        const v = await ask({ title: 'Nieuw wachtwoord', text: esc(b.dataset.mail), fields: [{ name: 'password', label: 'Wachtwoord (minimaal 8 tekens)', required: true, minLength: 8 }] });
-        if (!v) return;
-        await api('POST', `/days/${dayId}/jury`, { email: b.dataset.mail, password: v.password }); toast('Wachtwoord ingesteld', 'ok');
-      })));
     },
     criteria() {
       const keepOpen = () => sessionStorage.setItem('vt_setup_open', JSON.stringify([...open]));

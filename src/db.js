@@ -53,6 +53,7 @@ CREATE TABLE IF NOT EXISTS scores(
 CREATE TABLE IF NOT EXISTS marks(
   team_id INTEGER, criterion_id INTEGER, role_id INTEGER, person INTEGER DEFAULT 0, value INTEGER, note TEXT,
   observer_id INTEGER, updated_at INTEGER, PRIMARY KEY(team_id,criterion_id,role_id,person));
+CREATE TABLE IF NOT EXISTS checks(team_id INTEGER, idx INTEGER, done INTEGER DEFAULT 0, at INTEGER, PRIMARY KEY(team_id,idx));
 CREATE TABLE IF NOT EXISTS rescues(team_id INTEGER, seq INTEGER, at INTEGER, PRIMARY KEY(team_id,seq));
 CREATE TABLE IF NOT EXISTS finals(team_id INTEGER, role_id INTEGER, at INTEGER, PRIMARY KEY(team_id,role_id));
 CREATE TABLE IF NOT EXISTS corrections(
@@ -85,4 +86,14 @@ export async function migrate() {
   await addColumn('criteria', 'active', 'INTEGER DEFAULT 1');
   await addColumn('corrections', 'person', 'INTEGER DEFAULT 0');
   await addColumn('teams', 'code', 'INTEGER DEFAULT 0'); // incidentcode: 0 = incident meester, 1-3 = niet meester
+  // De meldkamer is geen te beoordelen functie meer (checklist bij de baanleider): oude, ongebruikte functie opruimen.
+  for (const r of await all("SELECT id,day_id FROM roles WHERE name='Meldkamer'")) {
+    if (await get('SELECT 1 AS x FROM marks WHERE role_id=? LIMIT 1', [r.id])) continue;
+    const crits = (await all('SELECT criterion_id FROM criterion_roles WHERE role_id=?', [r.id])).map((x) => x.criterion_id);
+    await run('DELETE FROM criterion_roles WHERE role_id=?', [r.id]);
+    for (const c of crits) if (!(await get('SELECT 1 AS x FROM criterion_roles WHERE criterion_id=? LIMIT 1', [c]))) await run('DELETE FROM criteria WHERE id=?', [c]);
+    await run("UPDATE observers SET role_id=NULL,status='pending' WHERE role_id=?", [r.id]);
+    await run('DELETE FROM roles WHERE id=?', [r.id]);
+    await run("DELETE FROM categories WHERE day_id=? AND short='Meldkamer' AND id NOT IN (SELECT category_id FROM criteria)", [r.day_id]);
+  }
 }

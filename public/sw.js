@@ -1,7 +1,7 @@
 // Netwerk eerst, cache als terugval: de app-schil blijft bruikbaar zonder verbinding.
 const CACHE = 'vt-shell-v1';
 const SHELL = ['/', '/css/app.css', '/js/app.js', '/js/lib.js', '/js/router.js', '/js/panels.js', '/js/charts.js',
-  '/js/views/access.js', '/js/views/setup.js', '/js/views/console.js', '/js/views/observer.js', '/js/views/display.js', '/js/views/report.js'];
+  '/js/views/access.js', '/js/views/setup.js', '/js/views/users.js', '/js/views/console.js', '/js/views/observer.js', '/js/views/display.js', '/js/views/report.js'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));

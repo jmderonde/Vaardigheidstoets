@@ -59,6 +59,14 @@ export function redBonus(ms, rows) {
   return 0;
 }
 
+// Checklist voor de baanleider (de meldkamer wordt door de organisatie gespeeld; hier worden geen punten voor gegeven).
+export const DEFAULT_CHECKLIST = [
+  'Uitgerukt naar', 'Informatie gevraagd over soort/aard incident en mogelijke (aantal) slachtoffer(s)', 'Politie', 'Ter plaatse gemeld',
+  'Ambulance / dokter / E.H.B.O. gevraagd', 'Klein / middel / groot / zeer groot incident', 'Gevraagd: deskundige voor o.a. nutsbedrijven',
+  'Bedrijfsdeskundige / BHV', 'Situatierapport naar de meldkamer', 'Incident meester', 'Salvage', 'Keren terug naar post / kazerne',
+];
+export const checklistOf = (s) => String(s.checklist || '').split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
+
 export const DEFAULT_SETTINGS = {
   maxSpeelMin: 30, // maximale werktijd (voor de klok en de planning)
   wrapMin: 5, lateSyncMin: 30,
@@ -71,11 +79,12 @@ export const parseSettings = (day) => {
   const out = { ...DEFAULT_SETTINGS, ...s };
   out.techTable = s.techTable || defaultTechTable();
   out.redTable = s.redTable || defaultRedTable();
+  out.checklist = typeof s.checklist === 'string' ? s.checklist : DEFAULT_CHECKLIST.join('\n');
   return out;
 };
 
 /* ---------- sjabloon: ABWC waarnemingslijst klasse 112 ---------- */
-// Rollen: 0 Bevelvoerder, 1 Aanvalsploeg, 2 Waterploeg, 3 Chauffeur-voertuigbedienaar, 4 Meldkamer
+// Rollen: 0 Bevelvoerder, 1 Aanvalsploeg, 2 Waterploeg, 3 Chauffeur-voertuigbedienaar
 const B = [0], A = [1], W = [2], C = [3], AW = [1, 2], AWC = [1, 2, 3];
 export const TEMPLATE = {
   roles: [
@@ -83,7 +92,6 @@ export const TEMPLATE = {
     { name: 'Aanvalsploeg', persons: ['111', '112'] },
     { name: 'Waterploeg', persons: ['113', '114'] },
     { name: 'Chauffeur-voertuigbedienaar', persons: ['119'] },
-    { name: 'Meldkamer', persons: [''] },
   ],
   // [naam, korte naam, actief, [[omschrijving, rollen, opties]]]
   cats: [
@@ -193,19 +201,6 @@ export const TEMPLATE = {
       ['Blijft effectief functioneren bij tijdsdruk, tegenslagen, agressie of teleurstellingen en samenwerking met multi-partners en andere betrokkenen.', B]]],
     ['Specifieke aandachtspunten scenario', 'Aandachtspunten', 1, [
       ['Specifieke aandachtspunten m.b.t. het scenario', [0, 1, 2, 3]]]],
-    ['Waarneming meldkamer (controlelijst, geen punten)', 'Meldkamer', 0, [
-      ['Uitgerukt naar:', [4], { kind: 'check' }],
-      ['Informatie gevraagd over soort/aard incident en mogelijke (aantal) slachtoffer(s).', [4], { kind: 'check' }],
-      ['Politie', [4], { kind: 'check' }],
-      ['Ter plaatse gemeld.', [4], { kind: 'check' }],
-      ['Ambulance / dokter / E.H.B.O. gevraagd.', [4], { kind: 'check' }],
-      ['Klein / middel / groot / zeer groot incident', [4], { kind: 'check' }],
-      ['Gevraagd: deskundige voor o.a. nutsbedrijven.', [4], { kind: 'check' }],
-      ['Bedrijfsdeskundige / BHV', [4], { kind: 'check' }],
-      ['Situatierapport > meldkamer', [4], { kind: 'check' }],
-      ['Incident meester.', [4], { kind: 'check' }],
-      ['Salvage.', [4], { kind: 'check' }],
-      ['Keren terug naar post / kazerne.', [4], { kind: 'check' }]]],
   ],
 };
 

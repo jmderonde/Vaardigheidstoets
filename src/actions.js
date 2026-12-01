@@ -86,6 +86,7 @@ export async function performTeamAction(t, action, { reason = '', on = true } = 
       await run('DELETE FROM marks WHERE team_id=?', [t.id]);
       await run('DELETE FROM finals WHERE team_id=?', [t.id]);
       await run('DELETE FROM rescues WHERE team_id=?', [t.id]);
+      await run('DELETE FROM checks WHERE team_id=?', [t.id]);
       await run('UPDATE teams SET started_at=NULL,rescued_at=NULL,ended_at=NULL,locked=0 WHERE id=?', [t.id]);
       await log('AFGEBROKEN', 'x', `Inzet ${t.name} afgebroken, tijden en scores gewist · “${reason}”`);
       break;

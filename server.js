@@ -9,6 +9,7 @@ import { adminRouter } from './src/routes/admin.js';
 import { juryRouter } from './src/routes/jury.js';
 import { observerRouter } from './src/routes/observer.js';
 import { displayRouter } from './src/routes/display.js';
+import { usersRouter } from './src/routes/users.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -39,7 +40,7 @@ export async function createApp() {
     }
     next();
   });
-  app.use('/api', authRouter, adminRouter, juryRouter, observerRouter, displayRouter);
+  app.use('/api', authRouter, usersRouter, adminRouter, juryRouter, observerRouter, displayRouter);
   app.use('/api', (req, res) => res.status(404).json({ error: 'Niet gevonden' }));
 
   // Alle andere paden: de single-page app.

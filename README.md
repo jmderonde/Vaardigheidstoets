@@ -6,7 +6,7 @@ Webapp voor het digitaal beoordelen van brandweer-vaardigheidstoetsen. Een organ
 
 | Rol | Hoe | Wat |
 |---|---|---|
-| **Beheerder** | e-mail + wachtwoord | Maakt wedstrijddagen aan; koppelt ploegen en juryleden; richt criteria, functies en tijdregels in |
+| **Beheerder** | e-mail + wachtwoord | Maakt wedstrijddagen aan; richt ploegen, criteria, functies en tijdregels in; beheert gebruikers (extra beheerders en de pool van juryleden) en selecteert per dag welke juryleden meedoen |
 | **Jury** | e-mail + wachtwoord | Stuurt de dag aan in de console (meerdere juryleden tegelijk): start en stopt inzetten, koppelt waarnemers, past de planning aan, corrigeert scores (met toelichting), bedient de prijsuitreiking |
 | **Waarnemer** | dagcode of QR-code + naam | Beoordeelt één functie van de ploeg die nu speelt, ook zonder verbinding |
 | **Coördinator** | als waarnemer, gekoppeld door de jury | Zit op de basislocatie en markeert ploegen als *aanwezig* |
@@ -20,7 +20,8 @@ Webapp voor het digitaal beoordelen van brandweer-vaardigheidstoetsen. Een organ
 - **Punten kiezen:** de standaardlijst is de ABWC-waarnemingslijst klasse 112. Bij *Beoordeling* kies je per wedstrijddag welke onderdelen meetellen (kerntaak brand, technische hulpverlening, gevaarlijke stoffen, controlelijst meldkamer) en kun je categorieën en losse punten aan- of uitzetten, om de wedstrijd te versimpelen. Dit staat vast zodra de eerste inzet start.
 - **Eindscore (verzamelstaat):** technisch totaal + bonificatie technisch totaal + compensatie niet opgeruimd materiaal + bonificatie redtijd(en). De tabellen voor de bonificaties staan standaard volgens het ABWC-rekenmodel en zijn per wedstrijddag aan te passen.
 - **Compensatie afbouw en nazorg:** afbouw- en nazorgpunten (de compensatievragen, 16 in de standaardlijst) mogen leeg blijven als de ploeg er niet aan toekomt. Alleen een ploeg met **incidentcode 0** (incident meester) krijgt voor de niet-beoordeelde punten een onvoldoende (3 punten per vraag, instelbaar), zodra de beoordeling is afgerond. Bij code 1, 2 of 3 krijgt de ploeg voor die punten geen score. De baanleider stelt de incidentcode in met een schuifje (0 t/m 3) op zijn scherm tijdens de inzet; de jury kan hem achteraf aanpassen (tabblad Scorebladen, met toelichting).
-- **Controlevragen** (bijvoorbeeld de meldkamerlijst) hebben ja/nee-antwoorden en geven geen punten.
+- **Meldkamer:** wordt door de organisatie gespeeld en is geen te beoordelen functie. De baanleider houdt per ploeg een checklist bij op zijn scherm (de punten zijn per wedstrijddag aan te passen bij Algemeen). Hiervoor zijn geen punten te verdienen; de checklist staat wel op de verzamelstaat.
+- **Controlevragen** (ja/nee-vragen zonder punten) zijn mogelijk in de lijst, maar de standaardlijst gebruikt ze niet.
 - **Redtijd per slachtoffer:** elke redding heeft een eigen tijd en bonificatie; het aantal slachtoffers stel je in bij Algemeen. Bij gelijke stand wint de minste werktijd.
 - Beoordelen kan alleen terwijl de inzet loopt, plus een afrondtijd (standaard 5 minuten) na het einde. De server dwingt dit af, ook voor de offline wachtrij (op basis van het tijdstip van invoer). Een volgende inzet kan pas starten als de afrondtijd van de vorige voorbij is.
 - Een ploeg kan vervallen (reden verplicht); de planning is aan te passen (tijden, volgorde, alles verschuiven).
